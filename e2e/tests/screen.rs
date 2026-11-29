@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use anyhow::Context as _;
+
 use sursum_e2e::{
     SCREEN_ROOT, Server, attribute, difference, is_black, profile_with_zone, screenshot, wait_for_slide,
     wait_until, with_browser,
@@ -83,6 +85,36 @@ async fn last_slide_stays_while_the_server_is_down_and_reconnect_has_no_transiti
             attribute(driver, SCREEN_ROOT, "data-transitions").await == transitions,
             "reconnect must not crossfade"
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "needs a WebDriver server (just e2e)"]
+async fn a_server_that_restarts_with_nothing_live_turns_the_open_screen_black() -> anyhow::Result<()> {
+    // The live item is removed from the set (the program keeps it, ADR 0005), so the restarted
+    // server has no position to restore. The screen page stays open through the restart and
+    // must not keep the old slide: nothing live means black.
+    let mut server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
+    with_browser(WIDTH, HEIGHT, async |driver| {
+        driver.goto(server.url("/screen/")).await?;
+        let mut remote = server.remote("organist").await?;
+        remote.command(Command::Next).await?;
+        wait_for_slide(driver, "v1#").await?;
+        let item_id = remote.state().await?.program.live.context("a slide is live")?.deck.item_id;
+        remote.command(Command::RemoveItem { item_id }).await?;
+        let image = screenshot(driver).await?;
+        anyhow::ensure!(!is_black(&image, 0, 0, image.width(), image.height()), "the slide stays live");
+
+        server.restart().await?;
+        let cleared = wait_until(Duration::from_secs(15), || async {
+            attribute(driver, SCREEN_ROOT, "data-slide-key").await.is_empty()
+        })
+        .await;
+        anyhow::ensure!(cleared.is_ok(), "the screen kept the slide after the server lost it");
+        let image = screenshot(driver).await?;
+        anyhow::ensure!(is_black(&image, 0, 0, image.width(), image.height()), "nothing live must be black");
         Ok(())
     })
     .await

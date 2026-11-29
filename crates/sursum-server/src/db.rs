@@ -102,6 +102,7 @@ const APPLICATION_ID: i64 = 0x5355_5253;
 /// The program position saved after every change, restored at startup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedProgram {
+    /// The set holding the live item; not necessarily the active set (ADR 0005).
     pub set_id: Option<SetId>,
     pub item_id: Option<ItemId>,
     pub slide_key: Option<SlideKey>,

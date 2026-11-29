@@ -67,14 +67,16 @@ program exactly as it was.
 `runtime_state` stores the program together with the OS `boot_id`. Same `boot_id` (only the
 process restarted) → full restore. Different `boot_id` (power cut, reboot) → restore the position
 with the logo overlay (black on a device without a logo); one tap shows the slide again. No
-dependency on the clock.
+dependency on the clock. The record names the set holding the live item, which need not be the
+active set (switching sets leaves the program alone, ADR 0005).
 
 ## Rendering
 
 - Fixed 1920×1080 stage scaled with `transform: scale()`; safe-area margins per device.
 - Two content layers (A/B) with **opaque** backgrounds: the next slide is drawn in the hidden
   layer, then faded in over the old one after `document.fonts.ready` and `img.decode()`.
-  Interrupted transitions call `Animation.finish()`; only the newest state is drawn.
+  Interrupted transitions call `Animation.finish()`; only the newest state is drawn. With
+  nothing live (a server that could not restore the position) both layers are hidden: black.
 - Black/logo overlay above everything; masks for exclusion zones below the overlay.
 - One text style for every screen (`sursum-slide/src/theme.rs`: centred white Lato Bold, 36 to
   120 px); it is drawing, not data, so it is not in the snapshot.

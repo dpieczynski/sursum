@@ -58,6 +58,12 @@ impl SetStore {
         self.sets.iter().find(|set| &set.id == set_id)
     }
 
+    /// The set holding an item. Item ids are unique across sets (a copied set gets new ids), so
+    /// this finds the set a live item came from even after another set became active.
+    pub fn holding(&self, item_id: &ItemId) -> Option<&ServiceSet> {
+        self.sets.iter().find(|set| set.items.iter().any(|item| &item.id == item_id))
+    }
+
     /// Every picture used by a set, including the set whose deletion and the item whose removal
     /// can still be undone.
     pub fn pictures(&self) -> impl Iterator<Item = &sursum_protocol::AssetId> {
