@@ -46,7 +46,8 @@ Whole-device backups (ADR 0018): `GET /api/backup` streams a `.sursum-backup` fi
 `restored { summary: BackupSummary { created_unix, build, songs, sets, pictures } }`, after which
 the server restarts and the next start puts the backup in place, or `refused { reason }` with
 `not_supervised`, `not_a_backup`, `newer_version`, `older_version` (made before ADR 0025;
-not converted), `too_large` or `failed` (nothing changed).
+not converted), `too_large`, `failed` (nothing changed) or `busy` (a system update is installing
+or on trial, or another restore is about to restart the server; asked at once, never queued).
 Updates (ADR 0019; the only kind since ADR 0022): `POST /api/system/update` (`X-Sursum-Upload`)
 takes a `.sursum-system` file and answers `InstallOutcome`: `installed { version }`, after which
 the device copies the database, writes the other slot and restarts into it on trial, or

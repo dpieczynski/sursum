@@ -67,9 +67,14 @@ impl Control<'_> {
 }
 
 /// How long a client may take to send `Hello`.
-const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// A client that sends nothing (not even `Ping`) for this long is considered gone.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one message may take to go out. A client that stops reading (a wedged page whose
+/// socket stays open) fills its buffers and the send waits; without a bound it would wait forever,
+/// the session would never end and the screen guard would never see the kiosk gone. Snapshots
+/// are small, so a healthy client takes milliseconds even over Wi-Fi.
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest message a remote may send. Commands are small; the largest is a screen profile
 /// or an announcement's text. Songs and files go through HTTP, not the socket.
 pub const MAX_REMOTE_MESSAGE: usize = 256 * 1024;
@@ -134,7 +139,7 @@ async fn forward_loop<T: Clone + Serialize>(
     control: Option<Control<'_>>,
 ) -> Result<(), &'static str> {
     let first = snapshots.borrow_and_update().as_ref().clone();
-    send(sender, &wrap(first)).await.map_err(|_| "send failed")?;
+    send(sender, &wrap(first)).await?;
     let mut revocations = control.as_ref().map(|control| control.guard.access.revocations());
     // A revocation between the upgrade and this subscription would otherwise go unnoticed.
     if control.as_ref().is_some_and(|control| !control.guard.allows()) {
@@ -153,7 +158,7 @@ async fn forward_loop<T: Clone + Serialize>(
             changed = snapshots.changed() => {
                 changed.map_err(|_| "state actor stopped")?;
                 let snapshot = snapshots.borrow_and_update().as_ref().clone();
-                send(sender, &wrap(snapshot)).await.map_err(|_| "send failed")?;
+                send(sender, &wrap(snapshot)).await?;
             }
             message = tokio::time::timeout_at(deadline, next_message(receiver)) => {
                 let message = message.map_err(|_| "idle timeout")?.ok_or("closed")?;
@@ -171,7 +176,7 @@ async fn forward_loop<T: Clone + Serialize>(
                     (ClientMsg::Hello { .. }, _) => None,
                 };
                 if let Some(reply) = reply {
-                    send(sender, &reply).await.map_err(|_| "send failed")?;
+                    send(sender, &reply).await?;
                 }
             }
         }
@@ -202,9 +207,14 @@ async fn next_message(receiver: &mut SplitStream<WebSocket>) -> Option<ClientMsg
     None
 }
 
-async fn send(sender: &mut SplitSink<WebSocket, Message>, message: &ServerMsg) -> Result<(), axum::Error> {
+/// Sends one message within [`SEND_TIMEOUT`]; a client that does not take it counts as gone.
+async fn send(sender: &mut SplitSink<WebSocket, Message>, message: &ServerMsg) -> Result<(), &'static str> {
     let json = serde_json::to_string(message).expect("protocol types always serialize");
-    sender.send(Message::Text(json.into())).await
+    match tokio::time::timeout(SEND_TIMEOUT, sender.send(Message::Text(json.into()))).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err("send failed"),
+        Err(_) => Err("send timed out"),
+    }
 }
 
 /// Cross-site WebSocket hijacking protection: browsers attach cookies to cross-origin WebSocket

@@ -29,6 +29,8 @@ const PING_INTERVAL_MS: u32 = 5_000;
 const SILENCE_LIMIT_MS: f64 = 15_000.0;
 const CONNECT_LIMIT_MS: f64 = 10_000.0;
 const BACKOFF_START_MS: u32 = 250;
+/// With the jitter below, this bounds a screen's reconnect; the server's screen guard grace
+/// (`LONGEST_RECONNECT` in `sursum-server/src/screen_guard.rs`) is sized from it.
 const BACKOFF_MAX_MS: u32 = 5_000;
 
 /// Connection state, for a status indicator in the remote.

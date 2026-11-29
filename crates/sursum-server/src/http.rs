@@ -383,36 +383,50 @@ async fn install_system_update(State(app): State<App>, body: axum::body::Body) -
     // One upload at a time: a second one must not overwrite the first while it is staged or
     // installed, so the status is read only while holding the lock.
     let Ok(_busy) = app.maintenance.busy.try_lock() else { return refuse(InstallRefusal::Busy) };
-    match system.status(&data_dir) {
-        None => return refuse(InstallRefusal::NotSupervised),
-        Some(_) if system.key.is_none() => return refuse(InstallRefusal::NoKey),
-        Some(status) if !status.can_install && system.supervised => return refuse(InstallRefusal::Busy),
-        Some(status) if !status.can_install => return refuse(InstallRefusal::NotSupervised),
-        Some(_) => {}
-    }
-    let incoming = match system.incoming(&data_dir) {
-        Ok(incoming) => incoming,
-        Err(error) => {
-            tracing::error!(?error, "could not receive a system update");
-            return refuse(InstallRefusal::Failed);
-        }
+    // Reading the status and creating the file touch the SD card: off the async workers.
+    let opened = {
+        let (system, data_dir) = (system.clone(), data_dir.clone());
+        tokio::task::spawn_blocking(move || {
+            match system.status(&data_dir) {
+                None => return Err(InstallRefusal::NotSupervised),
+                Some(_) if system.key.is_none() => return Err(InstallRefusal::NoKey),
+                Some(status) if !status.can_install && system.supervised => return Err(InstallRefusal::Busy),
+                Some(status) if !status.can_install => return Err(InstallRefusal::NotSupervised),
+                Some(_) => {}
+            }
+            IncomingUpdate::create(&system, &data_dir).map_err(|error| {
+                tracing::error!(?error, "could not receive a system update");
+                InstallRefusal::Failed
+            })
+        })
+        .await
+    };
+    // Declared after `_busy`, so it is dropped (and the file removed) before the lock is released.
+    let (incoming, file) = match opened {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(refusal)) => return refuse(refusal),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let received = async {
-        let file = std::fs::File::create(&incoming).map_err(UploadError::Storage)?;
         let file = receive_into(body, file, crate::system_update::MAX_SYSTEM_BYTES).await?;
         blocking(move || file.sync_all()).await.map_err(UploadError::Storage)
     }
     .await;
     if let Err(error) = received {
         tracing::warn!(?error, "system update upload failed");
-        let _ = std::fs::remove_file(&incoming);
         return refuse(InstallRefusal::Failed);
     }
     let staged = {
-        let incoming = incoming.clone();
-        tokio::task::spawn_blocking(move || system.stage(&data_dir, &incoming)).await
+        let path = incoming.path.clone();
+        tokio::task::spawn_blocking(move || {
+            let staged = system.stage(&data_dir, &path);
+            // Staging moved the file on success; whatever is left is removed here, on the
+            // blocking pool, rather than by the guard on an async worker.
+            drop(incoming);
+            staged
+        })
+        .await
     };
-    let _ = std::fs::remove_file(&incoming);
     match staged {
         Ok(Ok(version)) => {
             tracing::info!(%version, "system update verified; the device writes it and restarts into it");
@@ -430,6 +444,32 @@ async fn install_system_update(State(app): State<App>, body: axum::body::Body) -
             refuse(InstallRefusal::Failed)
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A system update being received (`system-update/incoming.part`, hundreds of megabytes). It is
+/// removed when dropped, so an upload that breaks off leaves nothing behind, even when the client
+/// disconnects and the request's future is simply dropped mid-stream. Staging moves the file
+/// away first, so after a successful stage there is nothing left to remove.
+struct IncomingUpdate {
+    path: std::path::PathBuf,
+}
+
+impl IncomingUpdate {
+    /// Creates (or truncates) the file an upload is received into.
+    fn create(
+        system: &crate::system_update::SystemUpdates,
+        data_dir: &std::path::Path,
+    ) -> std::io::Result<(Self, std::fs::File)> {
+        let path = system.incoming(data_dir)?;
+        let file = std::fs::File::create(&path)?;
+        Ok((IncomingUpdate { path }, file))
+    }
+}
+
+impl Drop for IncomingUpdate {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -547,8 +587,27 @@ async fn restore_backup(State(app): State<App>, body: axum::body::Body) -> Respo
     if !app.maintenance.supervised {
         return refuse(RestoreRefusal::NotSupervised);
     }
-    let _busy = app.maintenance.busy.lock().await;
+    // Asked, never queued: a remote waiting minutes behind an update upload helps nobody. The
+    // lock is owned so it can outlive this request until the restart (below).
+    let Ok(busy) = app.maintenance.busy.clone().try_lock_owned() else {
+        return refuse(RestoreRefusal::Busy);
+    };
     let data_dir = app.data_dir.clone();
+    // A system update about to restart the device, or one on trial (whose rollback would put the
+    // database copied before it back), would undo or race the restore.
+    let system = app.maintenance.system.clone();
+    let updating = {
+        let data_dir = data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            system.status(&data_dir).is_some_and(|status| status.installing || status.on_trial)
+        })
+        .await
+    };
+    match updating {
+        Ok(false) => {}
+        Ok(true) => return refuse(RestoreRefusal::Busy),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
     let mut upload = match crate::device_backup::TemporaryFile::new(&data_dir) {
         Ok(upload) => upload,
         Err(error) => {
@@ -585,9 +644,13 @@ async fn restore_backup(State(app): State<App>, body: axum::body::Body) -> Respo
             );
             let restart = app.maintenance.restart.clone();
             tokio::spawn(async move {
+                // Nothing else may start (another restore, a system update) between this answer
+                // and the exit: the lock is held until the process ends.
+                let _busy = busy;
                 // Let the answer reach the remote first.
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 restart.notify_one();
+                std::future::pending::<()>().await;
             });
             axum::Json(RestoreOutcome::Restored { summary }).into_response()
         }

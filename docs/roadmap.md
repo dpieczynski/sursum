@@ -94,8 +94,9 @@ below comes before new features. Order: CI image build, one update path, engine 
   screen tests now run at 1920×1080; ADR 0015 amendment); still open: keep the rebuilt packages
   somewhere durable, ideally a release asset whose SHA-256 `just wpe-debs` checks (a release
   takes main's build only; each artifact expires after 90 days, so run `wpewebkit.yml` on main
-  before then) and rebuild when sid has a new version; consider a shorter screen guard grace, since MiniBrowser does not restart a
-  dead web process (15.5 s of black or logo on the Pi)
+  before then) and rebuild when sid has a new version; ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
+  dead web process (15.5 s of black or logo on the Pi)~~ (done 2026-11-29: 11 s by default, the
+  smallest whole second above a screen's longest reconnect)
 - [x] Smaller findings of the audit (2026-11-20): `ImageFit` and `Deck.background` removed
   (pictures always whole, layers black in `slide.css`); the Windows build is `just desktop-windows`
   in both workflows (one build id from the justfile); `OpenForDevelopment` and `LocalOwner` are
@@ -363,7 +364,7 @@ address, screen profile) and `apt install` on it fails (read-only root); updates
 work, a deliberately broken update rolls back by itself with the matching database, and an
 update with a bad signature is rejected; power-on shows only black/logo then content (HDMI
 capture); 100 power cuts without DB damage, logo + position after each boot; late projector power-on and HDMI replug pass; killed
-browser/server recovers in < 5 s; Tulce pillar zone calibrated on site and text readable from the
+server and kiosk recover in < 5 s, a dead web process in about 11 s (the screen guard's grace); Tulce pillar zone calibrated on site and text readable from the
 last pew; in both churches the display turns on and to standby from the operator position and the
 reported state matches reality in 20 consecutive tries (or a documented "unavailable" reason with
 a hardware plan).
