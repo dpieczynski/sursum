@@ -17,7 +17,8 @@ wasm-bindgen.workspace = true
 js-sys.workspace = true
 gloo-timers.workspace = true
 web-sys = { workspace = true, features = [
-    "CloseEvent", "Event", "Location", "MessageEvent", "Storage", "WebSocket", "Window", "console",
+    "CloseEvent", "Event", "Location", "MessageEvent", "Performance", "Storage", "WebSocket", "Window",
+    "console",
 ] }
 
 [lints]

@@ -47,8 +47,9 @@ pub fn SlidePreview(
         let element: web_sys::HtmlElement = element.unchecked_into();
         leptos::task::spawn_local(async move {
             let result = fit_deck(&current.live.deck, current.layout.content, &element).await;
-            // Ignore results for data that changed while measuring.
-            if data.get_untracked().as_ref() == Some(&current) {
+            // Ignore results for data that changed while measuring, or for a preview that was
+            // unmounted meanwhile (its signals are gone then; reading one would panic).
+            if data.try_with_untracked(|data| data.as_ref() == Some(&current)) == Some(true) {
                 fit.set(Some((current, result)));
             }
         });

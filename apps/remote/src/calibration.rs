@@ -124,6 +124,11 @@ fn DrawingFrame(
         }
         current.set(None);
     };
+    // A cancelled drag (e.g. the system took the touch) draws nothing and leaves no box behind.
+    let cancel = move |_| {
+        start.set(None);
+        current.set(None);
+    };
     let dragged = move || {
         current.get().map(|rect| {
             view! { <div class="calibration-drag" style=sursum_slide::calibration::rect_style(rect)></div> }
@@ -140,7 +145,7 @@ fn DrawingFrame(
                     on:pointerdown=down
                     on:pointermove=moved
                     on:pointerup=up
-                    on:pointercancel=move |_| start.set(None)
+                    on:pointercancel=cancel
                 ></div>
             </Stage>
         </div>

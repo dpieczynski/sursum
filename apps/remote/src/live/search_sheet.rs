@@ -81,13 +81,16 @@ pub fn search_results(query: RwSignal<String>) -> RwSignal<Search> {
         if !matches!(results.get_untracked(), Search::Found(_)) {
             results.set(Search::Waiting);
         }
+        // The sheet may close while this waits; its values are gone then (reading one would
+        // panic), which counts as superseded.
+        let latest = move || generation.try_get_value() == Some(this_request);
         leptos::task::spawn_local(async move {
             gloo_timers::future::TimeoutFuture::new(DEBOUNCE_MS).await;
-            if generation.get_value() != this_request {
+            if !latest() {
                 return;
             }
             let answer = crate::search::fetch_songs(&text).await;
-            if generation.get_value() == this_request {
+            if latest() {
                 results.set(answer.map_or(Search::Failed, Search::Found));
             }
         });

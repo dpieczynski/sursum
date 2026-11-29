@@ -22,13 +22,16 @@ pub fn EditorPreview(draft: RwSignal<SongDraft>, state: RwSignal<Option<RemoteSt
         let current = draft.get();
         generation.update_value(|value| *value += 1);
         let this_request = generation.get_value();
+        // The editor may close while this waits; its values are gone then (reading one would
+        // panic), which counts as superseded.
+        let latest = move || generation.try_get_value() == Some(this_request);
         leptos::task::spawn_local(async move {
             gloo_timers::future::TimeoutFuture::new(PREVIEW_DEBOUNCE_MS).await;
-            if generation.get_value() != this_request {
+            if !latest() {
                 return;
             }
             let result = post_json::<_, DraftPreview>("/api/songs/preview", &current).await;
-            if generation.get_value() == this_request {
+            if latest() {
                 preview.set(result);
             }
         });

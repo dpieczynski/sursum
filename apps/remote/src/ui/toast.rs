@@ -55,7 +55,7 @@ impl Toasts {
         self.shown.set(Some(shown));
         leptos::task::spawn_local(async move {
             TimeoutFuture::new(duration_ms).await;
-            if self.generation.get_value() == this {
+            if self.generation.try_get_value() == Some(this) {
                 self.shown.set(None);
             }
         });
