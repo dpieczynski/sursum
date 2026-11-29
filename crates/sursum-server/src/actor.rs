@@ -1264,17 +1264,18 @@ impl AppState {
             end_of_item: self.end_of_item,
             logo: self.logo.as_ref(),
         };
+        let next = self.program.peek_next(&context);
         RemoteState {
             rev: self.rev,
             program: self.screen_state(),
-            next: self.program.peek_next(&context).as_ref().map(live_slide),
+            next: next.as_ref().map(live_slide),
             active_set: self.sets.active().map(|set| self.set_view(set)),
             sets: self.sets.summaries(&self.set_reviews),
             can_undo: self.sets.can_undo(),
             display_power: self.display_power.clone(),
             screen_profile: self.profile.clone(),
             screen_connected: self.screen_connected,
-            next_step: self.program.next_step(&context),
+            next_step: self.program.step_to(next.as_ref()),
             steps: self.program.available_steps(&context),
             end_of_item: self.end_of_item,
             songs_to_review: u32::try_from(self.reviews.len()).unwrap_or(u32::MAX),

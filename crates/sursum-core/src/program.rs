@@ -225,24 +225,28 @@ impl Program {
         empty
     }
 
-    /// What "next" would show, without changing anything (for the remote's preview).
+    /// What "next" would show, without changing anything (for the remote's preview). `None` if
+    /// "next" would not move the screen, even if it would pick up an edited deck in place (that
+    /// is still a change [`Program::execute`] reports, but nothing to announce).
     pub fn peek_next(&self, context: &Context<'_>) -> Option<Live> {
-        let mut probe = self.clone();
-        probe.next(context).ok()?;
-        probe.live.filter(|live| Some(live) != self.live.as_ref())
+        self.probe(&Command::Next, context)
     }
 
     /// What kind of step "next" takes from here, so the remote can announce it.
     /// With nothing live, "next" starts the set only if some item has something to show.
     pub fn next_step(&self, context: &Context<'_>) -> NextStep {
-        let Some(live) = &self.live else {
-            return if self.peek_next(context).is_some() { NextStep::Start } else { NextStep::End };
-        };
-        match self.peek_next(context) {
-            None => NextStep::End,
-            Some(next) if next.gap => NextStep::Gap,
-            Some(next) if next.item_id != live.item_id => NextStep::Item,
-            Some(_) => NextStep::Slide,
+        self.step_to(self.peek_next(context).as_ref())
+    }
+
+    /// What kind of step leads from here to `next`, the result of [`Program::peek_next`]; for a
+    /// caller that needs both and should probe "next" only once.
+    pub fn step_to(&self, next: Option<&Live>) -> NextStep {
+        match (&self.live, next) {
+            (_, None) => NextStep::End,
+            (None, Some(_)) => NextStep::Start,
+            (Some(_), Some(next)) if next.gap => NextStep::Gap,
+            (Some(live), Some(next)) if next.item_id != live.item_id => NextStep::Item,
+            (Some(_), Some(_)) => NextStep::Slide,
         }
     }
 
@@ -260,9 +264,15 @@ impl Program {
 
     /// True if `command` would show something else than what is on screen now.
     fn moves(&self, command: &Command, context: &Context<'_>) -> bool {
+        self.probe(command, context).is_some()
+    }
+
+    /// What `command` would show, tried on a copy; `None` if it would not move the screen
+    /// (compared by [`Live::place`], so a deck refreshed in place is no move).
+    fn probe(&self, command: &Command, context: &Context<'_>) -> Option<Live> {
         let mut probe = self.clone();
-        probe.apply(command, context).is_ok()
-            && probe.live.as_ref().map(Live::place) != self.live.as_ref().map(Live::place)
+        probe.apply(command, context).ok()?;
+        probe.live.filter(|live| Some(live.place()) != self.live.as_ref().map(Live::place))
     }
 
     /// Tells the program that an item was removed from `set` (already without it) at `index`.
@@ -1001,6 +1011,27 @@ mod tests {
         let old_deck = compile_song(&old, &ItemId::from("i1"), None, SlideRules::default());
         let program = Program { live: Some(Live::at(ItemId::from("i1"), old_deck, 0)), ..Program::default() };
         assert_eq!(program.available_steps(&gap_context(&set)), steps(false, false, true));
+    }
+
+    #[test]
+    fn an_edit_picked_up_at_the_end_of_the_set_announces_no_step() {
+        // The live song (the last item) was edited: "next" would only pick up the edit in place,
+        // so the remote must say the set ends, not "→ 4 z 3".
+        let set = ServiceSet { items: vec![song_item("i1", "s1")], ..set() };
+        let mut old = song("s1");
+        old.verses[2] = Verse::simple("v2", &["stary"]);
+        let old_deck = compile_song(&old, &ItemId::from("i1"), None, SlideRules::default());
+        let mut program =
+            Program { live: Some(Live::at(ItemId::from("i1"), old_deck, 2)), ..Program::default() };
+        let continuing = Context { end_of_item: EndOfItem::Continue, ..gap_context(&set) };
+        assert_eq!(program.peek_next(&continuing), None);
+        assert_eq!(program.next_step(&continuing), NextStep::End);
+        // In the closing gap, too.
+        program.live.as_mut().unwrap().gap = true;
+        assert_eq!(program.next_step(&gap_context(&set)), NextStep::End);
+        // The step itself is still a reported change, so the refreshed deck is broadcast.
+        let outcome = program.execute(&Command::Next, Rev(0), &ClientId::from("c"), Rev(1), &continuing);
+        assert_eq!(outcome, Ok(Outcome::Changed));
     }
 
     #[test]
