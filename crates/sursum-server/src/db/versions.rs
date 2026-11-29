@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The `versions` table (ADR 0025): every saved version of every document (songs, churches),
+//! The `versions` table (ADR 0025): every saved version of every document (songs, sets, churches),
 //! with its ancestors; `head` marks the versions nothing replaces. The kinds of documents keep
 //! their own rules in their own modules; this one only stores and reads heads.
 

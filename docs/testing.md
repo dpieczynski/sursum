@@ -60,11 +60,10 @@ started them another way).
   harness starts the real server binary (built with the test-only `e2e-hooks` feature) and opens
   separate browser sessions for the screen and each remote. Engines: Chromium, WPE WebKit (screen),
   WebKitGTK (remote); Firefox and Safari are not in the harness. Key tests:
-  black first frame (server delays the WASM); editing the set never changes the screen (`data-deck-id`, `data-slide-key`, `data-transitions`,
-  screenshot compared with the `image` crate); last slide stays when the harness stops the server
+  black first frame (server delays the WASM); editing the set never changes the screen (`data-deck-id`, `data-slide-key`, `data-transitions`); last slide stays when the harness stops the server
   and reconnect has no transition; one font size per
   song; preview matches screen; black in one tap; hold-to-delete + undo; pedal keys via WebDriver
-  key actions; two remotes in sync; text never enters an exclusion zone; display power with the
+  key actions; a scripted second remote changing the screen during a hold; text never enters an exclusion zone; display power with the
   fake backend.
 - **The screen's engine (ADR 0015, ADR 0027)**: the screen subset of the WebDriver suite also
   runs **blocking** on WPE WebKit 2.54 with WebKit's own MiniBrowser, the device's browser:
@@ -87,7 +86,7 @@ started them another way).
 - **Fallback**: if WebDriver + CDP/BiDi cannot cover a case (e.g. inspecting WebSocket frames),
   Playwright for Python may be added for that case only (ADR 0014).
 - **On-device (M4)**: 100 power-cut cycles, late projector power-on and HDMI replug, 8-hour soak,
-  HDMI capture of boot and failures, app update with deliberate failure and rollback.
+  HDMI capture of boot and failures, system update with deliberate failure and rollback.
 
 ## Fixtures
 

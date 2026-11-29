@@ -1319,11 +1319,12 @@ impl AppState {
     }
 }
 
-/// How a song is listed in search results.
+/// How a church is listed in the remote.
 fn church_view(church: &crate::db::Church) -> sursum_protocol::ChurchView {
     sursum_protocol::ChurchView { church_id: church.id.clone(), name: church.name.clone() }
 }
 
+/// How a song is listed in search results.
 fn song_summary(song: &Song, review: bool) -> SongSummary {
     let first_line =
         song.verses.iter().flat_map(|verse| &verse.blocks).flat_map(|block| block.texts()).next();

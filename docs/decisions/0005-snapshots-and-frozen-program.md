@@ -11,9 +11,9 @@ navigates. State is small.
   out with `tokio::sync::watch`. No patches, no event log.
 - Going live stores a **frozen copy** of the compiled deck in the program; set/song edits never
   touch it. A ghost position handles removal of the live item.
-- Relative navigation carries `baseRev` and is rejected as `Stale` if another client changed the
+- Relative navigation carries `base_rev` and is rejected as `Stale` if another client changed the
   program meanwhile (same client may press repeatedly). Absolute commands always apply. Song
-  edits use optimistic locking on `revision`.
+  edits use optimistic locking on `revision` (since ADR 0025 on `base_version`).
 
 ## Consequences
 Simple, idempotent reconnect (full snapshot). Two operators pressing "next" together advance

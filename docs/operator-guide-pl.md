@@ -31,7 +31,7 @@ kafelka zwrotki od razu pokazuje ją wiernym. W zakładce Zestaw nic nie trafia 
      tego** przy zestawie z listy albo **Nowy zestaw z tego** nad listą pozycji tworzy kopię z
      tymi samymi pozycjami, np. na następną niedzielę: wpisz nową datę i zmień, co trzeba;
      oryginał zostaje bez zmian. **Zmień nazwę** poprawia nazwę i datę bieżącego zestawu.
-     **Usuń zestaw** trzeba przytrzymać; zaraz potem
+     **Usuń** przy zestawie trzeba przytrzymać; zaraz potem
      można go przywrócić przyciskiem **Cofnij** w dymku na dole. Nie da się usunąć zestawu, którego
      pozycja jest właśnie na ekranie.
    - W polu wyszukiwania wpisz numer, początek tytułu albo kilka słów z tekstu. Polskie znaki nie
@@ -98,7 +98,7 @@ lewą stronę.
 
 Pedał (Bluetooth) albo pilot do prezentacji działa od razu: zwykle wysyła klawisze „Page Down /
 Page Up”, które znaczą **Dalej** i **Wstecz**. Jeśli Twój pedał wysyła coś innego, otwórz
-**Ustawienia → Pedał i klawisze**, dotknij **Naucz** przy wybranej akcji i naciśnij pedał
+**Ustawienia → To urządzenie → Pedał i klawisze**, dotknij **Naucz** przy wybranej akcji i naciśnij pedał
 (klawisz Esc przerywa naukę).
 Ustawienie zapamiętuje to jedno urządzenie. Przytrzymanie pedału nie przewija wielu slajdów naraz.
 

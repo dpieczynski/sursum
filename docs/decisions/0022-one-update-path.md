@@ -84,7 +84,9 @@ code base.
   logo) instead of restoring a device backup.
 - **CI builds the image** on a `v*` tag (signed, attached to the release), as an unsigned trial
   in pull requests that change `image/` or `deploy/`, and by hand. The administrator's SSH key
-  in released images is the maintainer's public key, the repository variable `SURSUM_SSH_PUBKEY`.
+  in released images was the maintainer's public key, the repository variable
+  `SURSUM_SSH_PUBKEY`; since ADR 0026 (2026-11-22) public release images carry no SSH key
+  (`SURSUM_SSH_PUBKEY: none`), and only the trial images of `image.yml` use the variable.
 - The update key keeps its names (`SURSUM_BUNDLE_KEY`, `SURSUM_BUNDLE_SIGNING_KEY`): renaming
   them would mean re-entering the secret for no gain. `sursum-server system keygen` replaces
   `bundle keygen`.

@@ -98,7 +98,7 @@ screenshots dir="screenshots": build-web
     cargo build -p sursum-server
     cargo run -p sursum-e2e --example screenshots -- {{dir}}
 
-# Screenshots of the remote on a phone, an upright and a landscape tablet (operator and admin).
+# Screenshots of the remote on a phone and on Android and 4:3 tablets upright and lying, every tab.
 remote-sizes dir="remote-sizes": build-web
     cargo build -p sursum-server
     cargo run -p sursum-e2e --example remote_sizes -- {{dir}}

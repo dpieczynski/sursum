@@ -150,8 +150,8 @@ async fn main() -> anyhow::Result<()> {
         return run_system_task(task, &args.data_dir);
     }
 
-    // The device image's defaults (screen guard, display power); the unit names the file, so an
-    // older binary after an application rollback simply ignores it.
+    // The device image's defaults (screen guard, display power), named by the unit; the data
+    // directory's config.toml wins setting by setting.
     let system_config = std::env::var_os("SURSUM_SYSTEM_CONFIG").map(PathBuf::from);
     let mut config = Config::with_data_dir(&args.data_dir).load_files(system_config.as_deref())?;
     if let Some(listen) = args.listen {

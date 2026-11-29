@@ -27,7 +27,7 @@ with a parish's own songbook numbering.
 ## Importing
 
 In the remote: `just library-zip` makes `target/biblioteka-domena-publiczna.zip`; import it with
-**Ustawienia → Import z OpenSong**.
+**Ustawienia → Synchronizacja → Import z OpenSong (ZIP)**.
 
 From the command line:
 

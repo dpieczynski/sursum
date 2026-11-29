@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Diagnostic boot (`just image <version> y`, sursum.diagnostic_boot=y): replaces the static
+# Diagnostic boot (`just image y`, sursum.diagnostic_boot=y): replaces the static
 # silent-boot fragments of this layer (for/.../90-sursum) with ones that show what happens, so a
 # device that stays black can be diagnosed on its own screen. The kernel keeps the base's
 # console on tty1 and its messages, systemd prints its status lines until the kiosk takes tty1,

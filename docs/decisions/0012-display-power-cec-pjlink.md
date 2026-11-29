@@ -18,7 +18,7 @@ operator position. Operators need to switch the display on and to standby from t
   - **None**; later possibly **RS-232** with vendor commands from config.
 - Commands run in a separate task; the state actor never waits for the display. The state is
   polled every 30 s and right after each command.
-- The display is not switched on automatically at boot (`power_on_at_boot = false` by default).
+- The display is not switched on automatically at boot (there is no setting for it).
 
 ## Consequences
 - The Pi must be connected to the display's HDMI input directly (ADR 0001), on the Pi's HDMI0
@@ -27,7 +27,7 @@ operator position. Operators need to switch the display on and to standby from t
   address; a configurable physical address (or the fallback EDID file) covers `Active Source`.
 - Projectors often lack CEC: the M1 spike checks CEC (`cec-ctl` from `v4l-utils`), PJLink and
   RS-232 on both displays and records the chosen backend here.
-- Protocol: command `DisplayPower { action }`, `RemoteState.displayPower`, error codes
+- Protocol: command `DisplayPower { action }`, `RemoteState.display_power`, error codes
   `DisplayUnreachable`, `DisplayBusy`, `DisplayAuthFailed`.
 
 ## Amendment (2026-11-16): PJLink as built
@@ -64,5 +64,7 @@ operator position. Operators need to switch the display on and to standby from t
 - The device image enables it by default in `/etc/sursum/config.toml` (system defaults, read
   before the data directory's `config.toml`, which wins setting by setting), so a church with a
   PJLink projector overrides it on the device.
-- ⚠ Not yet tried on a TV: waking from deep standby, Active Source switching input, the state
-  while the TV is off, and how often polling a TV every 30 s is acceptable.
+- Checked on an LG 4K TV (2026-11-17): the power state is read, "on" wakes it from standby and
+  switches the input, "standby" works. ⚠ Not yet tried on both churches' own displays (M1): waking
+  from deep standby, the state while the display is off, and how often polling every 30 s is
+  acceptable.

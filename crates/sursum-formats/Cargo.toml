@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sursum-formats"
-description = "Import and export of song formats (OpenSong, OpenLyrics) for sursum."
+description = "OpenSong import (songs and sets) and the editor's text form for sursum."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
