@@ -167,6 +167,12 @@ impl Parser {
                 self.lyric(&line[1..], number, None);
                 self.pending_chords = None;
             }
+            // A `|` or `||` break at the start of a line (what the remote's slide-break button
+            // inserts) is markup, not a lyric missing its space.
+            '|' => {
+                self.lyric(line, number, None);
+                self.pending_chords = None;
+            }
             other => {
                 self.warnings
                     .push(Warning { line: Some(number), kind: WarningKind::UnexpectedLineStart(other) });
@@ -236,10 +242,12 @@ impl Parser {
         self.number_custom_sections();
         let mut verses: Vec<Verse> = Vec::new();
         let mut names = BTreeMap::new();
+        // An empty section (or numbered verse) is skipped altogether: it is no verse, the
+        // presentation cannot name it, and as a repeat it adds no slide break.
         for section in std::mem::take(&mut self.sections) {
             let kind = section.kind();
             let direct = finished_blocks(section.blocks);
-            if !direct.is_empty() || section.numbered.is_empty() {
+            if !direct.is_empty() {
                 names.insert(section.key.clone(), section.name.clone());
                 add_verse(
                     &mut verses,
@@ -247,12 +255,15 @@ impl Parser {
                 );
             }
             for (number, blocks) in section.numbered {
+                let blocks = finished_blocks(blocks);
+                if blocks.is_empty() {
+                    continue;
+                }
                 let name = VerseName::new(&format!("{kind}{number}"));
                 names.insert(name.0.to_uppercase(), name.clone());
-                add_verse(&mut verses, Verse { name, label: None, blocks: finished_blocks(blocks) });
+                add_verse(&mut verses, Verse { name, label: None, blocks });
             }
         }
-        verses.retain(|verse| !verse.blocks.is_empty());
         ParsedLyrics { verses, names, warnings: self.warnings }
     }
 }
@@ -438,6 +449,31 @@ mod tests {
         let parsed = parse_lyrics("[V1]\n/odd line\n");
         assert_eq!(texts(&parsed.verses[0]), [["/odd line"]]);
         assert_eq!(parsed.warnings[0].kind, WarningKind::UnexpectedLineStart('/'));
+    }
+
+    #[test]
+    fn a_break_at_the_start_of_a_line_is_markup_not_a_warning() {
+        let parsed = parse_lyrics("[V1]\n one\n||\n two\n|three\n");
+        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        assert_eq!(texts(&parsed.verses[0]), [vec!["one"], vec!["two", "three"]]);
+        assert_eq!(parsed.verses[0].blocks[0].break_after, BreakKind::Forced);
+    }
+
+    #[test]
+    fn an_empty_section_cannot_be_named_by_the_presentation() {
+        let parsed = parse_lyrics("[V1]\n a\n[B]\n;only a comment\n[V]\n.G\n");
+        assert_eq!(names(&parsed), ["v1"]);
+        assert!(!parsed.names.contains_key("B"), "{:?}", parsed.names);
+        let (order, warnings) = parse_presentation("V1 B", &parsed.names);
+        assert_eq!(order, [VerseName::new("v1")]);
+        assert_eq!(warnings[0].kind, WarningKind::UnknownSectionInPresentation("B".into()));
+    }
+
+    #[test]
+    fn an_empty_repeat_of_a_section_adds_no_break() {
+        let parsed = parse_lyrics("[C]\n one\n two\n[C]\n\n");
+        assert_eq!(texts(&parsed.verses[0]), [["one", "two"]]);
+        assert_eq!(parsed.verses[0].blocks[0].break_after, BreakKind::None);
     }
 
     #[test]

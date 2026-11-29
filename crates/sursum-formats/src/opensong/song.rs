@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use sursum_core::model::{Song, SongbookEntry};
 use sursum_protocol::SongId;
 
-use super::decode::{Decoding, decode_text};
+use super::decode::decode_text;
 use super::lyrics::{parse_lyrics, parse_presentation};
 use super::warning::{Warning, WarningKind};
 
@@ -87,9 +87,11 @@ impl SongXml {
     }
 }
 
-/// The first element's text (untrimmed: lyrics keep their spaces), if there is one.
+/// The first non-empty element's text (untrimmed: lyrics keep their spaces), if there is one.
+/// Empty elements are skipped like in the repeated-element check, so `<title></title>` before
+/// `<title>X</title>` does not hide `X`.
 fn first(elements: &[Text]) -> Option<&str> {
-    elements.first().map(|element| element.text.as_str())
+    elements.iter().map(|element| element.text.as_str()).find(|text| !text.trim().is_empty())
 }
 
 /// A stable song id derived from the file's path inside `Songs/`, so importing the same library
@@ -109,13 +111,7 @@ pub fn parse_song(bytes: &[u8], relative_path: &str, songbook: &str) -> Result<I
     }
     let xml: SongXml =
         quick_xml::de::from_str(&text).map_err(|error| SongError::InvalidXml(error.to_string()))?;
-    let decoding_warning = match decoding {
-        Decoding::Clean => None,
-        Decoding::AssumedWindows1250 => Some(WarningKind::AssumedWindows1250),
-        Decoding::Damaged => Some(WarningKind::InvalidBytes),
-    };
-    let mut warnings: Vec<Warning> =
-        decoding_warning.into_iter().map(|kind| Warning { line: None, kind }).collect();
+    let mut warnings: Vec<Warning> = decoding.warning().into_iter().collect();
     for (name, elements) in xml.elements() {
         let mut texts = elements.iter().map(|element| element.text.trim()).filter(|text| !text.is_empty());
         if let Some(first) = texts.next()
@@ -274,6 +270,17 @@ mod tests {
         assert_eq!(imported.song.extra.get("capo").map(String::as_str), Some("3"), "capo is kept");
         let repeated: Vec<&WarningKind> = imported.warnings.iter().map(|warning| &warning.kind).collect();
         assert_eq!(repeated, [&WarningKind::RepeatedElement("title".into())], "the same text twice is fine");
+    }
+
+    #[test]
+    fn an_empty_first_element_does_not_hide_the_next() {
+        let file = b"<song><title></title><title>Drugi</title><lyrics>  </lyrics><lyrics>[V1]\n x</lyrics>\
+            <author> </author><author>Autor</author></song>";
+        let imported = parse_song(file, "plik", "S").unwrap();
+        assert_eq!(imported.song.titles, ["Drugi"]);
+        assert_eq!(imported.song.authors, ["Autor"]);
+        assert_eq!(imported.song.verses[0].blocks[0].texts().collect::<Vec<_>>(), ["x"]);
+        assert!(imported.warnings.is_empty(), "one text each: {:?}", imported.warnings);
     }
 
     #[test]

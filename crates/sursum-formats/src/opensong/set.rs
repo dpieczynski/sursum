@@ -24,6 +24,8 @@ pub struct ImportedSet {
     pub entries: Vec<SetEntry>,
     /// Groups that were skipped, and why.
     pub skipped: Vec<SkippedGroup>,
+    /// Problems with the file itself (its encoding), reported like a song file's.
+    pub warnings: Vec<Warning>,
 }
 
 /// A slide group of a set that was not imported.
@@ -114,7 +116,7 @@ struct SlideXml {
 
 /// Parses one set file; `file_name` is its name inside `Sets/`.
 pub fn parse_set(bytes: &[u8], file_name: &str) -> Result<ImportedSet, SetError> {
-    let (text, _) = decode_text(bytes);
+    let (text, decoding) = decode_text(bytes);
     if super::song::root_element(&text) != Some("set") {
         return Err(SetError::NotASet);
     }
@@ -125,6 +127,7 @@ pub fn parse_set(bytes: &[u8], file_name: &str) -> Result<ImportedSet, SetError>
         file_name: file_name.to_owned(),
         entries: Vec::new(),
         skipped: Vec::new(),
+        warnings: decoding.warning().into_iter().collect(),
     };
     for group in xml.slide_groups.groups {
         match group.kind.as_str() {
@@ -185,6 +188,19 @@ mod tests {
         assert_eq!((set.name.as_str(), set.entries.len()), ("Pusty", 0));
         assert_eq!(parse_set(b"<song/>", "x"), Err(SetError::NotASet));
         assert!(matches!(parse_set(b"<set><slide_groups>", "x"), Err(SetError::InvalidXml(_))));
+    }
+
+    #[test]
+    fn a_set_not_in_utf8_reports_how_it_was_read() {
+        use super::super::warning::WarningKind;
+        // "Środa" in windows-1250, with no encoding declared.
+        let set = parse_set(b"<set name=\"\x8Croda\"><slide_groups/></set>", "x").unwrap();
+        assert_eq!(set.name, "Środa");
+        let kinds: Vec<&WarningKind> = set.warnings.iter().map(|warning| &warning.kind).collect();
+        assert_eq!(kinds, [&WarningKind::AssumedWindows1250]);
+        let damaged = parse_set(b"\xEF\xBB\xBF<set name=\"\xFF\"><slide_groups/></set>", "x").unwrap();
+        assert_eq!(damaged.warnings[0].kind, WarningKind::InvalidBytes);
+        assert!(parse_set(b"<set name=\"\xC5\x9Aroda\"/>", "x").unwrap().warnings.is_empty());
     }
 
     #[test]

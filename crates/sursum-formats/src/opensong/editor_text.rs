@@ -6,7 +6,8 @@
 //! - **Plain text** (no `[section]` headers): blocks separated by an empty line are verses.
 //!   A block starting with "Ref.", "Ref:", "Refren" or "R." is the refrain; a block that is
 //!   only such a marker repeats the refrain there. "Most" or "Bridge" starts a bridge. A verse
-//!   number at the start ("1. ", "2) ") is dropped (the slides number themselves).
+//!   number at the start ("1. ", "2) ") is dropped (the slides number themselves). A line of
+//!   only `---` marks where a verse too long for one slide may be split, as in markup.
 //! - **OpenSong markup** (`[V1]`, `[C]`, `||`, `---`, `.` chord lines, `;` comments): lyric
 //!   lines no longer need the leading space; it is added here. A lyric line that would read as
 //!   markup without it (" 2000 lat", " ...", " [bis]") keeps its space in the editor, so opening
@@ -149,10 +150,15 @@ fn plain_markup(text: &str) -> EditorMarkup {
         let (kind, first_rest) = block_kind(first);
         let mut texts: Vec<&str> = std::iter::once(first_rest).chain(lines).map(str::trim).collect();
         texts.retain(|line| !line.is_empty());
-        if kind == Block::Refrain && texts.is_empty() {
+        let has_lyrics = texts.iter().any(|line| *line != OPTIONAL_BREAK);
+        if kind == Block::Refrain && !has_lyrics {
             // Only "Ref.": the refrain here (also before the block that writes it out).
             order.push("C".to_owned());
             repeated = true;
+            continue;
+        }
+        if !has_lyrics {
+            // Only `---`: no verse to split.
             continue;
         }
         let header = match kind {
@@ -173,7 +179,12 @@ fn plain_markup(text: &str) -> EditorMarkup {
             }
         };
         out.push(format!("[{header}]"));
-        out.extend(texts.iter().map(|line| format!(" {line}")));
+        // `---` stays an optional break; every other line is lyrics and gets its space.
+        out.extend(
+            texts
+                .iter()
+                .map(|line| if *line == OPTIONAL_BREAK { (*line).to_owned() } else { format!(" {line}") }),
+        );
         out.push(String::new());
         order.push(header);
     }
@@ -263,6 +274,19 @@ mod tests {
         }
         let stored = format!("[V1]\n{}\n||\n;komentarz\n---\n[C]\n refren", lines.join("\n"));
         assert_eq!(editor_markup(&markup_for_editor(&stored)).markup, stored);
+    }
+
+    #[test]
+    fn an_optional_break_in_plain_text_stays_a_break() {
+        let typed = "pierwsza\ndruga\n---\ntrzecia\n\n---\n\nRef.\n---";
+        let converted = editor_markup(typed);
+        assert_eq!(converted.markup, "[V1]\n pierwsza\n druga\n---\n trzecia");
+        assert_eq!(converted.order, None, "a block of only `---` is nothing; Ref. with no refrain neither");
+        let parsed = super::super::lyrics::parse_lyrics(&converted.markup);
+        let blocks: Vec<Vec<&str>> =
+            parsed.verses[0].blocks.iter().map(|block| block.texts().collect()).collect();
+        assert_eq!(blocks, [vec!["pierwsza", "druga"], vec!["trzecia"]]);
+        assert_eq!(parsed.verses[0].blocks[0].break_after, sursum_core::model::BreakKind::Optional);
     }
 
     #[test]
