@@ -260,8 +260,13 @@ fn client_id() -> ClientId {
     ClientId(id)
 }
 
+/// Milliseconds on a monotonic clock, for the silence and connect limits. Not the wall clock: the
+/// device has no real-time clock and no time server, so its date can jump (by years, at once)
+/// and would make a live connection look silent or a hanging attempt look fresh.
 fn now_ms() -> f64 {
-    js_sys::Date::now()
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map_or_else(js_sys::Date::now, |performance| performance.now())
 }
 
 #[cfg(test)]

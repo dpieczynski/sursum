@@ -29,16 +29,15 @@ pub fn Stage(
         };
         update();
         let callback = Closure::<dyn FnMut()>::new(update);
-        if let Ok(observer) = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()) {
-            observer.observe(&element);
-            // Browser objects are not `Send`; Leptos keeps them in local storage for us.
-            let observer = StoredValue::new_local(observer);
-            on_cleanup(move || {
-                let _ = observer.try_with_value(web_sys::ResizeObserver::disconnect);
-            });
-        }
-        // The callback must live as long as the observer; the stage lives as long as the page.
-        callback.forget();
+        let Ok(observer) = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()) else { return };
+        observer.observe(&element);
+        // The callback must live as long as the observer, and both go with the stage: on the
+        // remote a stage is mounted and unmounted many times (every editor preview refresh).
+        // Browser objects are not `Send`; Leptos keeps them in local storage until cleanup.
+        let watch = StoredValue::new_local((observer, callback));
+        on_cleanup(move || {
+            let _ = watch.try_with_value(|(observer, _)| observer.disconnect());
+        });
     });
 
     view! {

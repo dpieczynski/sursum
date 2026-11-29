@@ -84,7 +84,7 @@ fn phase_of(status: Option<&UpdateStatus>, version: &str) -> Phase {
 async fn follow(followed: RwSignal<Option<Followed>>) {
     loop {
         gloo_timers::future::sleep(std::time::Duration::from_secs(3)).await;
-        let Some(current) = followed.get_untracked() else { return };
+        let Some(current) = followed.try_get_untracked().flatten() else { return };
         let status: Option<UpdateStatus> = get_json("/api/update/status").await;
         let phase = phase_of(status.as_ref(), &current.version);
         followed.set(Some(Followed { phase, ..current }));

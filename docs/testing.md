@@ -5,7 +5,7 @@ All tests are Rust; no Node or Python is needed.
 | Command | Runs |
 |---|---|
 | `just test` | unit + integration tests (native), incl. pure frontend logic (`fit_font_size`, backoff, labels) |
-| `just test-wasm` | `wasm-bindgen-test` in Chromium (via the chromedriver container): DOM measuring of `fit_deck` — chosen size fits and is the largest, longer lines/narrower areas shrink, one size per deck, independent of stage scaling |
+| `just test-wasm` | `wasm-bindgen-test` in Chromium (via the chromedriver container): DOM measuring of `fit_deck` — chosen size fits and is the largest, longer lines/narrower areas shrink, one size per deck, independent of stage scaling; a preview unmounted mid-measuring does not panic |
 | `just e2e` | builds the web apps and an `e2e-hooks` server, then WebDriver tests: all on Chromium, then on WPE WebKit, then the remote suites with the remotes on WebKitGTK (ADR 0021) |
 | `just lint` | rustfmt, leptosfmt, clippy `-D warnings` (native, `wasm32-unknown-unknown`, and the desktop program's Windows window), SPDX check, cargo-deny |
 | `just desktop-smoke` | starts the desktop program with an empty data folder until the remote in its window connects (needs a display; CI uses `dbus-run-session -- xvfb-run -a`) |
@@ -53,7 +53,8 @@ started them another way).
   write, system update signature, trial and rollback with the database copy.
 - **WASM tests** (`just test-wasm`: `wasm-bindgen-test` with `chromium-driver`, Chromium only): DOM
   measuring in `fit_deck` (`crates/sursum-slide/tests/dom.rs`: the chosen size fits and is the
-  largest, one size per deck, same result in a scaled and an unscaled stage). The pure parts of
+  largest, one size per deck, same result in a scaled and an unscaled stage), and late work of an
+  unmounted `SlidePreview` (`tests/unmount.rs`: no panic on its disposed signals). The pure parts of
   `sursum-client` (backoff) are native unit tests; fonts/images before a crossfade and reconnecting
   are covered by the WebDriver tests, not here.
 - **WebDriver end-to-end** (`e2e/`, crate `sursum-e2e`, thirtyfour 0.38, classic WebDriver only): the

@@ -63,7 +63,14 @@ pub fn LayeredStage(#[prop(into)] state: Signal<Option<ScreenState>>) -> impl In
         while woken.next().await.is_some() {
             // Only the newest snapshot matters.
             while woken.try_recv().is_ok() {}
-            if let Some(target) = state.get_untracked() {
+            // The stage or its state is gone (disposed; reading either would panic): stop. The
+            // state is a prop and may outlive the stage, so the stage's own values are checked;
+            // `transition_to` reads them before its first await, right after this.
+            if parts.snapshots.try_get_value().is_none() {
+                return;
+            }
+            let Some(latest) = state.try_get_untracked() else { return };
+            if let Some(target) = latest {
                 parts.transition_to(target).await;
             }
         }
@@ -183,10 +190,11 @@ impl Parts {
         }
         let Some(measurer) = self.measurer.get_untracked() else { return };
         let measurer: web_sys::HtmlElement = measurer.unchecked_into();
-        // A newer snapshot while fitting or decoding makes this one stale: give up before it
-        // shows (the loop goes on with the newest), instead of fading in a slide already passed.
+        // A newer snapshot while fitting, decoding or waiting for the frame makes this one stale:
+        // give up before it shows (the loop goes on with the newest), instead of fading in a
+        // slide already passed. A stage that was unmounted meanwhile counts as superseded too.
         let snapshot = self.snapshots.get_value();
-        let superseded = || self.snapshots.get_value() != snapshot;
+        let superseded = || self.snapshots.try_get_value() != Some(snapshot);
         let fit = fit_deck(&live.deck, target.layout.content, &measurer).await;
         if let SlideBody::Image { asset_id, .. } = &slide.body {
             dom::decode_image(&asset_url(asset_id)).await;
@@ -202,8 +210,12 @@ impl Parts {
             layout: target.layout.clone(),
             fit,
         }));
-        // Let Leptos render the incoming layer before showing it.
+        // Let Leptos render the incoming layer before showing it. The incoming layer stays hidden
+        // if a newer snapshot came meanwhile; the next transition draws over it.
         dom::next_frame().await;
+        if superseded() {
+            return;
+        }
         let (Some(incoming_element), Some(outgoing_element)) =
             (self.layer_refs[incoming].get_untracked(), self.layer_refs[current].get_untracked())
         else {

@@ -79,10 +79,11 @@ browsers:
 browsers-stop:
     -podman stop sursum-chromedriver sursum-wpedriver sursum-webkitgtkdriver
 
-# Browser tests of the font fitting in the shared drawing crate (needs `just browsers`).
+# Browser tests of the shared drawing crate: font fitting, and no panic after unmounting (needs
+# `just browsers`).
 test-wasm:
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER_REMOTE=http://127.0.0.1:9515 \
-        cargo test -p sursum-slide --target wasm32-unknown-unknown --test dom
+        cargo test -p sursum-slide --target wasm32-unknown-unknown --test dom --test unmount
 
 # End-to-end tests: everything on Chromium, then the screen on WPE WebKit (MiniBrowser, ADR 0015), then
 # the remote on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit).

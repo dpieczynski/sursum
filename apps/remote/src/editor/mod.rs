@@ -68,16 +68,22 @@ pub fn Editor(
             return;
         }
         saving.set_value(true);
+        let sent = draft.get_untracked();
         leptos::task::spawn_local(async move {
-            let outcome = post_json::<_, SaveOutcome>("/api/songs/save", &draft.get_untracked()).await;
+            let outcome = post_json::<_, SaveOutcome>("/api/songs/save", &sent).await;
             saving.set_value(false);
             status.set(Some(save_message(outcome.as_ref())));
             if let Some(SaveOutcome::Saved { song_id, version }) = outcome {
-                draft.update(|draft| {
+                // The editor was closed (discarded) while saving: the song is saved, but there
+                // is nothing left to update, and showing what was discarded would surprise.
+                let Some(updated) = draft.try_update(|draft| {
                     draft.song_id = Some(song_id.clone());
                     draft.base_version = Some(version);
-                });
-                saved.set(draft.get_untracked());
+                    draft.clone()
+                }) else {
+                    return;
+                };
+                saved.set(updated);
                 if show_after {
                     commands.send(Command::ShowNow { song_id });
                     editing.set(None);
