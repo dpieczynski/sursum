@@ -1749,21 +1749,25 @@ async fn a_screen_that_stops_reading_counts_as_gone() {
     let number = u32::try_from(items).unwrap();
     let shown = command(&mut remote, 2, Rev(0), Command::GoToItemNumber { number }).await;
     assert!(matches!(shown, CmdOutcome::Applied { .. }));
-    for seq in 3..63 {
-        command(&mut remote, seq, Rev(0), Command::ToggleBlack).await;
-    }
-
-    // Well within the 30 s idle limit counted from `Hello`: only the bounded send can end it.
-    let gone = tokio::time::timeout(Duration::from_secs(15), async {
-        while let Some(Ok(frame)) = remote.next().await {
-            if let Message::Text(text) = frame
-                && let Ok(ServerMsg::Remote { state }) = serde_json::from_str(text.as_str())
-                && !state.screen_connected
-            {
-                return;
+    // Every frame is watched while black goes on and off (a `command` would skip the snapshot
+    // that reports the screen gone), and the wait ends at the first one that does. Well within
+    // the 30 s idle limit counted from `Hello`: only the bounded send can end the session.
+    let gone = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut toggles = 3..63;
+        let mut waiting_for_result = false;
+        loop {
+            if !waiting_for_result && let Some(seq) = toggles.next() {
+                send(&mut remote, &ClientMsg::Cmd { seq, base_rev: Rev(0), cmd: Command::ToggleBlack }).await;
+                waiting_for_result = true;
+            }
+            let Some(Ok(frame)) = remote.next().await else { panic!("the remote's socket closed") };
+            let Message::Text(text) = frame else { continue };
+            match serde_json::from_str(text.as_str()) {
+                Ok(ServerMsg::Remote { state }) if !state.screen_connected => return,
+                Ok(ServerMsg::CmdResult { .. }) => waiting_for_result = false,
+                _ => {}
             }
         }
-        panic!("the remote's socket closed");
     })
     .await;
     assert!(gone.is_ok(), "a screen that stopped reading still counts as connected");
