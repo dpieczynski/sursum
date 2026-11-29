@@ -1196,10 +1196,17 @@ impl AppState {
                 tracing::error!(?error, "could not save the restored cover");
             }
         }
-        // The live item belongs to the set that was active when it went live.
-        let item = saved.set_id.as_ref().and_then(|set_id| self.sets.get(set_id)).and_then(|set| {
-            let item_id = saved.item_id.as_ref()?;
-            set.items.iter().find(|item| &item.id == item_id).cloned()
+        // The record names the set holding the live item; if that set no longer holds it (or the
+        // record named the active set, as before the live item's own set was stored), look in
+        // every set: item ids are unique across sets.
+        let item = saved.item_id.as_ref().and_then(|item_id| {
+            let in_set = |set: &ServiceSet| set.items.iter().find(|item| &item.id == item_id).cloned();
+            saved
+                .set_id
+                .as_ref()
+                .and_then(|set_id| self.sets.get(set_id))
+                .and_then(in_set)
+                .or_else(|| self.sets.holding(item_id).and_then(in_set))
         });
         let Some(item) = item else { return };
         let Some(deck) = compile_item(&self.songs, self.rules, &item).filter(|deck| !deck.slides.is_empty())
@@ -1218,7 +1225,9 @@ impl AppState {
     fn save_program(&self) {
         let live = self.program.live.as_ref();
         let saved = SavedProgram {
-            set_id: self.sets.active().map(|set| set.id.clone()),
+            // The set holding the live item, which need not be the active set: switching sets
+            // leaves the program alone (ADR 0005).
+            set_id: live.and_then(|live| self.sets.holding(&live.item_id)).map(|set| set.id.clone()),
             item_id: live.map(|live| live.item_id.clone()),
             slide_key: live.map(|live| live.deck.slides[live.slide_index].key.clone()),
             overlay: self.program.overlay,

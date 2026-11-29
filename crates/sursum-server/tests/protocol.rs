@@ -150,6 +150,48 @@ async fn restart_in_the_same_boot_restores_everything() {
     server.stop().await.unwrap();
 }
 
+/// Switching the active set while a slide of the old set stays live (ADR 0005) must not lose
+/// the position: the record names the set that holds the live item, not the active set.
+#[tokio::test]
+async fn the_position_survives_a_restart_after_the_set_was_switched() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path(), "boot-1").await;
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    command(&mut remote, 1, Rev(u32::MAX), Command::GoToItemNumber { number: 1 }).await;
+    let new_set = Command::NewSet { name: "Następna".into(), date: None };
+    assert!(matches!(command(&mut remote, 2, Rev(0), new_set).await, CmdOutcome::Applied { .. }));
+    // A program change after the switch stores the position again.
+    command(&mut remote, 3, Rev(u32::MAX), Command::Next).await;
+    drop(remote);
+    server.stop().await.unwrap();
+
+    let server = start(dir.path(), "boot-1").await;
+    let mut screen = connect(&server, Role::Screen, "screen").await;
+    let live = next_screen_state(&mut screen).await.live.expect("the position came back");
+    assert_eq!((live.deck.item_id.as_str(), live.slide_index), ("demo-item-1", 1));
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    let state = next_remote_state(&mut remote).await;
+    let active = state.active_set.unwrap().set_id;
+    let holding = state.sets.iter().find(|set| set.set_id != active).unwrap().set_id.clone();
+    drop((screen, remote));
+    server.stop().await.unwrap();
+
+    // The record names the set holding the live item. One that names another set (the active
+    // one) still finds the item in its own set.
+    {
+        let database = sursum_server::db::Database::open(dir.path()).unwrap();
+        let record = database.load_runtime().unwrap().unwrap();
+        assert_eq!(record.program.set_id.as_ref(), Some(&holding));
+        let program = sursum_server::db::SavedProgram { set_id: Some(active), ..record.program };
+        database.save_runtime(&program, record.boot_id.as_deref()).unwrap();
+    }
+    let server = start(dir.path(), "boot-1").await;
+    let mut screen = connect(&server, Role::Screen, "screen").await;
+    let live = next_screen_state(&mut screen).await.live.expect("found in the set holding it");
+    assert_eq!((live.deck.item_id.as_str(), live.slide_index), ("demo-item-1", 1));
+    server.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn reboot_restores_the_position_under_the_logo() {
     let dir = tempfile::tempdir().unwrap();

@@ -169,7 +169,10 @@ impl Parts {
     /// Brings the screen to `target`. Does nothing if that slide is already shown (e.g. after a
     /// reconnect), so reconnecting never causes a visible transition.
     async fn transition_to(self, target: ScreenState) {
-        let Some(live) = target.live else { return };
+        let Some(live) = target.live else {
+            self.clear();
+            return;
+        };
         let Some(slide) = crate::shown::shown_slide(&live) else { return };
         let current = self.front.get_untracked();
         let unchanged = self.layers[current].with_untracked(|shown| {
@@ -223,6 +226,24 @@ impl Parts {
         if let Some(upcoming) = target.upcoming {
             let _ = fit_deck(&upcoming, target.layout.content, &measurer).await;
         }
+    }
+
+    /// Nothing is live, e.g. the server restarted and could not restore the position while this
+    /// page stayed open: hide both layers and forget what they showed, so the screen shows black
+    /// (hard rule 3) instead of a slide left over from before. Does nothing if nothing is shown,
+    /// so a reconnect with nothing live causes no transition either.
+    fn clear(self) {
+        let current = self.front.get_untracked();
+        if self.layers[current].with_untracked(Option::is_none) {
+            return;
+        }
+        for (layer, node_ref) in self.layers.iter().zip(&self.layer_refs) {
+            if let Some(element) = node_ref.get_untracked() {
+                set_layer_style(&element, 0, 0);
+            }
+            layer.set(None);
+        }
+        self.transitions.update(|count| *count += 1);
     }
 }
 
