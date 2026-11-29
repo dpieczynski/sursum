@@ -1,0 +1,67 @@
+# 0029 — A thin Android launcher for the remote, published on Google Play
+
+Status: Proposed (2026-11-29). To be accepted, together with ADR 0028, once the tablet checklist
+in `android/README.md` has passed on a real parish tablet (roadmap A1). Reverses, for Android
+only, the plan's rejection of "option E" (`docs/plan-2026-11.md` §11.2).
+
+## Context
+The remote is a web page (ADR 0014) served over plain HTTP (ADR 0007). In Chrome on an Android
+tablet that leaves gaps the plan could only cover with device settings (§11.2, option A): no
+Screen Wake Lock without a secure context, so the tablet dims during a service unless someone
+changed its timeout; an address bar and browser chrome; a bookmark or home-screen shortcut
+that holds an IP address; and a pairing cookie tied to that address, so a new DHCP lease means
+every tablet enters the PIN again. A device CA for HTTPS (M6) would fix the wake lock but costs
+each tablet a frightening certificate install, and it fixes none of the rest.
+
+The plan rejected a WebView wrapper "for now" because of building, signing, distributing and
+maintaining an APK. The spike on branch `spike/android-shell` (roadmap A1) shows the wrapper is
+small: one activity in plain Java with only platform classes, a release APK of about 20 KB,
+built in a container. It ran in an emulator (2026-11-26) and on a Pixel 10 Pro with Android 17
+from Google Play's internal testing track (2026-11-27).
+
+## Decision
+- **A launcher, not an app.** `android/` holds one activity that finds the device, opens
+  `http://<device>/remote/` in a full-screen WebView and stays out of the way. It has no domain
+  logic and draws nothing of the remote (hard rule 1): the remote stays the same Leptos page as
+  in a browser, tested on the same engines. Plain Java and the platform's own classes only (no
+  AndroidX, no Kotlin, no libraries), so there is nothing to update but the SDK level.
+- **What it adds.** DNS-SD discovery of `_sursum._tcp` (the image announces it through Avahi),
+  a typed address as a fallback, a find screen while no remote has loaded, `FLAG_KEEP_SCREEN_ON`
+  instead of the web Wake Lock, immersive full screen, Back moving between the remote's views
+  and never leaving the app, a WebView that survives rotation, a paired keyboard or pedal and a
+  dead renderer, the system file picker for the remote's file fields, and downloads to
+  Downloads with the pairing cookie. The pairing survives a new device address through ADR 0028.
+- **The browser stays supported.** Chrome on Android, the desktop program and a PC browser
+  keep working exactly as before; the launcher is the recommended way on parish tablets, not
+  the only one. HTTP stays (ADR 0007); M6 (device CA) is no longer needed for the wake lock.
+- **Distribution: Google Play** from the maintainer's full, identity-verified developer account
+  (decided 2026-11-27), which also registers the package `io.github.dpieczynski.sursum` for
+  Google's developer verification, so an APK installed outside Play keeps installing.
+- **One signing key, ours.** Play App Signing signs with our own release key, uploaded once
+  with PEPK, never with a key Google generates. The same key signs APKs outside Play (GitHub
+  releases, `adb`), so a tablet can move between channels without uninstalling, which would
+  delete its pairing. The key and its password stay offline and never enter the repository.
+  For now the release key is also the upload key; once releases are built in CI, CI gets a
+  separate upload key (Play's upload key reset) and the release key stays offline.
+- **Build.** `just android` (debug APK and Android lint) and `just android-release` (signed APK
+  and AAB) run Gradle in `android/build.Containerfile`, so the host needs only podman.
+  compileSdk 37, targetSdk 36, minSdk 24 (Android 7.0). The privacy policy is
+  `docs/privacy.md` (the app collects nothing).
+
+## Consequences
+- The repository gets its first code outside Rust: a few hundred lines of Java with SPDX
+  headers, and Gradle with the Android Gradle plugin in a container. "Everything is Rust" now
+  means everything except this launcher.
+- The launcher's own texts (find screen, errors) are Polish Android string resources in
+  `android/src/main/res/values/strings.xml`, outside the remote's `Msg` enum (hard rule 6
+  covers the remote).
+- Google Play brings obligations: its yearly target-level requirement will force targetSdk 37
+  (⚠ check the deadline in Play Console), and apps that target Android 17 must ask for the
+  `ACCESS_LOCAL_NETWORK` runtime permission to reach the device; policy declarations and the
+  privacy policy must stay current.
+- Open: which Play track the parishes use. Internal or closed testing needs a Google account on
+  every tablet; production first needs the 12-tester, 14-day closed test that new personal
+  accounts must run. Until then a parish tablet can take the same signed APK from a GitHub
+  release.
+- A tablet with the debug build must uninstall it once (losing its pairing) before the release
+  build goes on.

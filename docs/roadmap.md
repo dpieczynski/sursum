@@ -410,8 +410,9 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
 ## A1 — Android launcher (spike, 2026-11-25)
 
 A small Android app (`android/`, plain Java, no libraries) that finds the device by DNS-SD and
-opens the remote full screen. Whether it replaces plan §11.2's rejection of "option E" waits for
-the tablet checklist in `android/README.md`, then an ADR.
+opens the remote full screen. ADR 0029 (proposed 2026-11-29) reverses plan §11.2's rejection of
+"option E" and records Google Play with our own signing key; it is accepted once the tablet
+checklist in `android/README.md` has passed.
 
 - [x] Launcher: DNS-SD discovery (`_sursum._tcp`, Avahi file in the image), typed address as a
   fallback, find screen, immersive, screen kept on, Back between the remote's views, file
@@ -423,7 +424,15 @@ the tablet checklist in `android/README.md`, then an ADR.
   the PIN, `GET /api/identity`, `POST /api/identity/proof` bound to the reached address; the
   launcher moves its cookie only after the proof. Server tests pass; ⚠ not yet checked on a phone
   (simulator steps with several IP addresses in `android/README.md`)
-- [ ] The tablet checklist on a real parish tablet, then the launcher ADR
+- [x] The launcher ADR (0029, proposed 2026-11-29): a thin WebView launcher without domain logic,
+  the browser still supported, Google Play from the verified account, Play App Signing with our
+  own release key, which also signs APKs outside Play
+- [ ] The tablet checklist on a real parish tablet, then ADR 0028 and ADR 0029 accepted
+- [ ] The Play track for the parishes (internal or closed testing needs a Google account per
+  tablet; production needs the 12-tester, 14-day closed test first), or the signed APK from a
+  GitHub release until then
+- [ ] Before a Play update after the yearly target-level deadline: targetSdk 37 and the
+  `ACCESS_LOCAL_NETWORK` runtime permission ⚠ deadline to check in Play Console
 
 ## Later
 

@@ -137,7 +137,8 @@ fingerprint.
 
 Open points: which Play track the parishes use (internal or closed testing needs a Google
 account on each tablet; production first needs the 12-tester, 14-day closed test that new
-personal accounts must run), and the launcher ADR, which should record this route.
+personal accounts must run), and the tablet checklist below, after which the launcher ADR (0029, proposed) and ADR 0028 are
+accepted.
 
 ## Checked in an emulator (2026-11-26)
 
