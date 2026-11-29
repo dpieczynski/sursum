@@ -290,17 +290,26 @@ pub fn apply(data_dir: &Path, trusted: &VerifyingKey, slots: &Slots) -> anyhow::
         slots.write_autoboot(active, other)?;
         Ok(manifest.version)
     })();
+    // The outcome is written while the ready file (or the trial) still says "installing": a remote
+    // that asks in between sees the install end with this outcome, never without one.
+    let recorded = match &result {
+        // Empty when the version could not be read: the remote words that itself.
+        Err(_) => write_json(
+            &dir,
+            OUTCOME,
+            &LastSystemUpdate::RolledBack { failed: version.unwrap_or_default(), database_restored: false },
+        ),
+        Ok(_) => Ok(()),
+    };
     let _ = std::fs::remove_file(&ready);
     let _ = std::fs::remove_file(dir.join(READY_NOTE));
     if result.is_err() {
         // The update did not go on trial: no trial may be left to be ended at the next boot,
-        // and the database copy is not needed.
+        // and the database copy is not needed. Cleaned up even if the outcome was not written.
         let _ = std::fs::remove_file(dir.join(TRIAL));
         let _ = remove_database_copies(data_dir);
-        // Empty when the version could not be read: the remote words that itself.
-        let failed = version.unwrap_or_default();
-        write_json(&dir, OUTCOME, &LastSystemUpdate::RolledBack { failed, database_restored: false })?;
     }
+    recorded?;
     result
 }
 
@@ -797,6 +806,27 @@ mod tests {
             Some(LastSystemUpdate::RolledBack { failed: "v2".into(), database_restored: false })
         );
         assert!(status.can_install && !status.installing);
+    }
+
+    #[test]
+    fn a_failed_install_cleans_up_even_when_its_outcome_cannot_be_written() {
+        let key = key();
+        let data = tempfile::tempdir().unwrap();
+        let device = Device::new('a');
+        drop(Database::open(data.path()).unwrap());
+        let file = update(data.path(), &key, "v2");
+        let updates = uploaded(data.path(), &file, &key, &device.slots);
+        updates.stage(data.path(), &updates.incoming(data.path()).unwrap()).unwrap();
+        std::fs::remove_dir_all(&device.slots.bootfs).unwrap();
+        // A non-empty directory where the outcome goes: the outcome cannot replace it.
+        let dir = data.path().join(DIR);
+        std::fs::create_dir_all(dir.join(OUTCOME).join("in-the-way")).unwrap();
+        assert!(apply(data.path(), &key.verifying_key(), &device.slots).is_err());
+        for left in [READY, READY_NOTE, TRIAL, "before-v2.db"] {
+            assert!(!dir.join(left).exists(), "{left} is cleaned up");
+        }
+        let status = updates.status(data.path()).unwrap();
+        assert!(status.can_install && !status.installing, "a later update is not blocked");
     }
 
     #[test]

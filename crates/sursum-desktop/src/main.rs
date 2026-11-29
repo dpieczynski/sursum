@@ -57,10 +57,16 @@ fn run(log: &logging::LogFile) -> anyhow::Result<()> {
             Content::Message(messages::could_not_start(log.path().as_deref()))
         }
     });
-    if let Some(started) = running {
-        runtime.block_on(started.server.stop())?;
+    let stopped = running.map_or(Ok(()), |started| runtime.block_on(started.server.stop()));
+    match (shown, stopped) {
+        // `main` logs one error; the window's says why the program ended, so this one is
+        // logged here rather than lost.
+        (Err(window), Err(error)) => {
+            tracing::error!(?error, "the server did not stop cleanly");
+            Err(window)
+        }
+        (shown, stopped) => shown.and(stopped),
     }
-    shown
 }
 
 /// The server, and the lock that makes this copy of the program its only user.
