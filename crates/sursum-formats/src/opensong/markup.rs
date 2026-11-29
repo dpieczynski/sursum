@@ -103,6 +103,15 @@ mod tests {
     }
 
     #[test]
+    fn empty_custom_sections_do_not_rename_the_others_on_a_round_trip() {
+        let written = "[Empty]\n[O1]\n;nothing\n[Intro]\n a\n[Outro]\n b";
+        let names = |markup: &str| -> Vec<(String, Option<String>)> {
+            parse_lyrics(markup).verses.into_iter().map(|verse| (verse.name.0, verse.label)).collect()
+        };
+        assert_eq!(names(written), names(&round_trip(written)));
+    }
+
+    #[test]
     fn markup_survives_a_round_trip() {
         let markup = "[V1]\n.G     C\n Amazing grace\n second line||\n after the break\n\n[C]\n refrain\n---\n more refrain\n\n[Intro]\n custom";
         assert_eq!(round_trip(markup), markup);

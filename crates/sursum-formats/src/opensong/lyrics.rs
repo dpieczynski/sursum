@@ -135,6 +135,11 @@ impl Section {
         }
     }
 
+    /// True if any line was written into the section (directly or as a numbered verse).
+    fn has_lines(&self) -> bool {
+        self.blocks.iter().chain(self.numbered.values().flatten()).any(|block| !block.lines.is_empty())
+    }
+
     /// The letters of the section name, e.g. `v` for `[V]` or `[V1]`, used for numbered lines.
     fn kind(&self) -> String {
         self.name.0.chars().take_while(char::is_ascii_alphabetic).collect()
@@ -239,6 +244,8 @@ impl Parser {
     }
 
     fn finish(mut self) -> ParsedLyrics {
+        // Empty sections go first, so they take no `o<n>` number from a custom section either.
+        self.sections.retain(Section::has_lines);
         self.number_custom_sections();
         let mut verses: Vec<Verse> = Vec::new();
         let mut names = BTreeMap::new();
@@ -467,6 +474,13 @@ mod tests {
         let (order, warnings) = parse_presentation("V1 B", &parsed.names);
         assert_eq!(order, [VerseName::new("v1")]);
         assert_eq!(warnings[0].kind, WarningKind::UnknownSectionInPresentation("B".into()));
+    }
+
+    #[test]
+    fn an_empty_custom_section_takes_no_number() {
+        let parsed = parse_lyrics("[Empty]\n[O1]\n;nothing\n[Intro]\n a\n[Outro]\n b\n");
+        assert_eq!(names(&parsed), ["o1", "o2"]);
+        assert_eq!(parsed.verses[0].label.as_deref(), Some("Intro"));
     }
 
     #[test]

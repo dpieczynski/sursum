@@ -287,6 +287,8 @@ mod tests {
             parsed.verses[0].blocks.iter().map(|block| block.texts().collect()).collect();
         assert_eq!(blocks, [vec!["pierwsza", "druga"], vec!["trzecia"]]);
         assert_eq!(parsed.verses[0].blocks[0].break_after, sursum_core::model::BreakKind::Optional);
+        let repeat = editor_markup("Ref. Refren\n\nZwrotka\n\nRef.\n---");
+        assert_eq!(repeat.order.as_deref(), Some("C V1 C"), "Ref. with only `---` repeats the refrain");
     }
 
     #[test]
