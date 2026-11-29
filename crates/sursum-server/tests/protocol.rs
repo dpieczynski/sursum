@@ -584,12 +584,18 @@ async fn set_edits_persist_never_change_the_screen_and_removal_can_be_undone() {
 
 /// A raw HTTP request; returns the whole response (status line, headers, body).
 async fn http_raw(server: &RunningServer, request: &str) -> String {
+    http_raw_bytes(server, request.as_bytes()).await
+}
+
+/// Sends a request as raw bytes (to send header values that are not text); a body that is not
+/// text comes back with replacement characters.
+async fn http_raw_bytes(server: &RunningServer, request: &[u8]) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = TcpStream::connect(server.addr).await.unwrap();
-    stream.write_all(request.as_bytes()).await.unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await.unwrap();
-    response
+    stream.write_all(request).await.unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    String::from_utf8_lossy(&response).into_owned()
 }
 
 async fn pair_with(server: &RunningServer, pin: &str) -> String {
@@ -1364,6 +1370,14 @@ async fn foreign_pages_cannot_upload_and_foreign_host_names_are_refused() {
     )
     .await;
     assert!(rebound.starts_with("HTTP/1.1 421"), "{rebound}");
+    // A Host that is not plain ASCII is refused too, not taken for a missing one.
+    let mut non_ascii = b"GET /api/library/export HTTP/1.1\r\nHost: evil\xe9.example.com\r\n".to_vec();
+    non_ascii.extend_from_slice(b"Connection: close\r\n\r\n");
+    let refused = http_raw_bytes(&server, &non_ascii).await;
+    assert!(refused.starts_with("HTTP/1.1 421"), "{}", refused.lines().next().unwrap_or_default());
+    // Without Host (HTTP/1.0) the request still passes.
+    let old_client = http_raw(&server, "GET /healthz HTTP/1.0\r\n\r\n").await;
+    assert!(old_client.starts_with("HTTP/1.0 200") || old_client.starts_with("HTTP/1.1 200"), "{old_client}");
     server.stop().await.unwrap();
 }
 

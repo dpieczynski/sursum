@@ -31,6 +31,8 @@ pub enum AssetError {
     TooLarge,
     #[error("no room for more pictures ({} GB in use)", MAX_TOTAL_BYTES / 1024 / 1024 / 1024)]
     Full,
+    #[error("the picture's bytes do not give its id")]
+    WrongId,
     #[error("could not store the picture: {0}")]
     Storage(String),
 }
@@ -87,35 +89,55 @@ impl Kind {
 /// uploads of the same picture at once must not truncate each other's file), synced, renamed, and
 /// the folder is synced, so a power cut never leaves half a file under a valid id.
 pub fn store(data_dir: &Path, bytes: &[u8]) -> Result<AssetId, AssetError> {
-    store_within(data_dir, bytes, MAX_TOTAL_BYTES, None)
+    let id = id_of(bytes)?;
+    write_within(data_dir, &id, bytes, MAX_TOTAL_BYTES)?;
+    Ok(id)
 }
 
 /// Stores a picture a remote sent, like [`store`], and counts it as a fresh upload before its file
 /// appears, so a clean-up running at the same moment never takes it (also when it was stored
 /// already: it is on its way into a set again).
 pub fn receive(data_dir: &Path, bytes: &[u8], uploads: &RecentUploads) -> Result<AssetId, AssetError> {
-    store_within(data_dir, bytes, MAX_TOTAL_BYTES, Some(uploads))
+    let id = id_of(bytes)?;
+    uploads.record(id.clone(), Instant::now());
+    write_within(data_dir, &id, bytes, MAX_TOTAL_BYTES)?;
+    Ok(id)
 }
 
-fn store_within(
+/// Stores a picture that arrived filed under `id` (in a `.sursum` file or a device backup) only if
+/// its bytes give that id, and counts it as a fresh upload before its file appears (the file's
+/// sets may use it, ADR 0030). A mismatch is refused before anything is written or recorded, so a
+/// file can neither plant a picture under another one's id nor leave stray pictures or "fresh"
+/// names behind.
+pub fn receive_as(
     data_dir: &Path,
+    id: &AssetId,
     bytes: &[u8],
-    quota: u64,
-    uploads: Option<&RecentUploads>,
-) -> Result<AssetId, AssetError> {
+    uploads: &RecentUploads,
+) -> Result<(), AssetError> {
+    if id_of(bytes)? != *id {
+        return Err(AssetError::WrongId);
+    }
+    uploads.record(id.clone(), Instant::now());
+    write_within(data_dir, id, bytes, MAX_TOTAL_BYTES)
+}
+
+/// The id the store gives these bytes, if they are a picture it accepts.
+pub fn id_of(bytes: &[u8]) -> Result<AssetId, AssetError> {
     if bytes.len() > MAX_ASSET_BYTES {
         return Err(AssetError::TooLarge);
     }
     let kind = Kind::sniff(bytes).ok_or(AssetError::UnsupportedType)?;
     let hash: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
-    let id = AssetId(format!("{hash}.{}", kind.extension()));
-    if let Some(uploads) = uploads {
-        uploads.record(id.clone(), Instant::now());
-    }
+    Ok(AssetId(format!("{hash}.{}", kind.extension())))
+}
+
+/// Writes checked bytes under their id, unless that file is there already.
+fn write_within(data_dir: &Path, id: &AssetId, bytes: &[u8], quota: u64) -> Result<(), AssetError> {
     let folder = data_dir.join(FOLDER);
     let path = folder.join(id.as_str());
     if path.exists() {
-        return Ok(id);
+        return Ok(());
     }
     let storage = |error: std::io::Error| AssetError::Storage(error.to_string());
     std::fs::create_dir_all(&folder).map_err(storage)?;
@@ -133,8 +155,7 @@ fn store_within(
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
-    written.map_err(storage)?;
-    Ok(id)
+    written.map_err(storage)
 }
 
 /// Bytes taken by stored pictures and uploads in progress.
@@ -274,10 +295,26 @@ mod tests {
         assert!(locate(dir.path(), "../sursum.db").is_none());
         assert!(locate(dir.path(), &format!("{}.png", "a".repeat(64))).is_none(), "not stored");
         assert!(locate(dir.path(), &format!("{}.exe", "a".repeat(64))).is_none());
-        assert_eq!(store_within(dir.path(), b"\x89PNG\r\n\x1a\nanother", 10, None), Err(AssetError::Full));
+        let another = b"\x89PNG\r\n\x1a\nanother";
+        assert_eq!(write_within(dir.path(), &id_of(another).unwrap(), another, 10), Err(AssetError::Full));
         let webp = b"RIFF\x10\x00\x00\x00WEBPVP8 ";
         assert!(store(dir.path(), webp).unwrap().as_str().ends_with(".webp"));
         assert!(store(dir.path(), &[0xff, 0xd8, 0xff, 0xe0]).unwrap().as_str().ends_with(".jpg"));
+    }
+
+    #[test]
+    fn a_picture_filed_under_another_id_is_neither_written_nor_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
+        let other = id_of(b"\x89PNG\r\n\x1a\nsomething else").unwrap();
+        assert_eq!(receive_as(dir.path(), &other, PNG, &uploads), Err(AssetError::WrongId));
+        assert!(!dir.path().join(FOLDER).exists(), "nothing written, not even the folder");
+        assert!(!uploads.is_fresh(&other, Instant::now()), "a refused name is not fresh");
+        let id = id_of(PNG).unwrap();
+        receive_as(dir.path(), &id, PNG, &uploads).unwrap();
+        assert_eq!(list(dir.path()).unwrap().len(), 1);
+        assert!(exists(dir.path(), &id));
+        assert!(uploads.is_fresh(&id, Instant::now()));
     }
 
     #[test]

@@ -861,10 +861,14 @@ async fn require_upload_header(request: Request, next: Next) -> Response {
 
 /// Answers only to host names this device can have: IP addresses, `localhost`, `*.local` (mDNS)
 /// and configured names. A page on the internet that re-points its own name to the device (DNS
-/// rebinding) arrives with its own name in `Host` and is refused.
+/// rebinding) arrives with its own name in `Host` and is refused, and so is a `Host` that is not
+/// plain ASCII (no host name this device answers to has other bytes). A request without `Host`
+/// (HTTP/1.0) cannot come from a browser page and passes.
 async fn known_host(State(app): State<App>, request: Request, next: Next) -> Response {
-    let host = request.headers().get(header::HOST).and_then(|value| value.to_str().ok());
-    if host.is_none_or(|host| host_allowed(host, &app.allowed_hosts)) {
+    let host = request.headers().get(header::HOST);
+    let allowed =
+        host.is_none_or(|host| host.to_str().is_ok_and(|host| host_allowed(host, &app.allowed_hosts)));
+    if allowed {
         next.run(request).await
     } else {
         tracing::warn!(?host, "refused a request for an unknown host name");
