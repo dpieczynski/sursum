@@ -311,6 +311,14 @@ impl Database {
         Self::configure(Connection::open_in_memory()?)
     }
 
+    /// With `true`, every later write fails while reads still work, as on a failing SD card;
+    /// for tests of how a refused write is reported.
+    #[cfg(test)]
+    pub(crate) fn refuse_writes(&self, refuse: bool) -> anyhow::Result<()> {
+        self.connection.pragma_update(None, "query_only", refuse)?;
+        Ok(())
+    }
+
     fn configure(connection: Connection) -> anyhow::Result<Self> {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
