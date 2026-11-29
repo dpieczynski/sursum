@@ -221,8 +221,9 @@ top. The remote reloads at once in both cases.
   Not in it (server only): DB rows, parser AST, the internal `Program`, any logic.
 - The crate depends only on `serde` so it compiles for `wasm32-unknown-unknown` without tokio or
   `getrandom`; CI builds it for both targets.
-- `insta` JSON snapshots of the messages, snapshots and a sample of commands and REST DTOs guard
-  the wire format (`crates/sursum-protocol/tests/wire.rs`; not every `Command` variant yet):
+- `insta` JSON snapshots of most messages, the snapshots and a sample of commands and REST DTOs
+  guard the wire format (`crates/sursum-protocol/tests/wire.rs`; not yet every `Command` and
+  `CmdOutcome` variant, and `RemoteState` without its `ServerMsg::Remote` envelope):
   after an update, a screen may still run old code until it reloads, so field renames must be
   deliberate.
 - The pseudo-code above is abridged; the Rust structs are authoritative.

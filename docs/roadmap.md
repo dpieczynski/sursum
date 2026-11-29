@@ -160,7 +160,7 @@ process should be back in about 10 s instead of 15.5 s.
   slide of the old set was live (`save_program` stored the active set); the screen shows black,
   not the old slide, when a snapshot has nothing live
 - [ ] B. The remote never panics when a view closes during a debounce or a request (disposed
-  `StoredValue`s in `spawn_local`); `Stage` no longer leaks its resize observer; a transition
+  `StoredValue`s in `spawn_local`); `Stage` no longer leaks its resize-observer callback; a transition
   overtaken during its first frame gives up; the client's timers use `performance.now()`
 - [ ] C. Set changes are written before they are applied, and a failed write is refused as
   `storage_failed` instead of reported as done
