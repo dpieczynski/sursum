@@ -272,8 +272,8 @@ pub fn missing_pictures(incoming: &Incoming, data_dir: &Path) -> u32 {
 }
 
 /// Stores the file's pictures this device does not have; returns how many. Every picture in the
-/// file counts as a fresh upload from before it is stored until its sets are merged, so a
-/// clean-up in between never takes it. Each is read through the store's size cap and must hash
+/// file counts as a fresh upload from before it is stored (once its bytes are checked) until its
+/// sets are merged, so a clean-up in between never takes it. Each is read through the store's size cap and must hash
 /// to the id it is filed under before it is written, so a file cannot plant a picture under
 /// another one's id (and a refused one leaves nothing behind).
 pub fn store_pictures(
@@ -285,13 +285,15 @@ pub fn store_pictures(
     let mut added = 0;
     for name in picture_entries(&archive) {
         let id = AssetId::from(&name[PICTURES.len()..]);
-        uploads.record(id.clone(), std::time::Instant::now());
         if crate::assets::exists(data_dir, &id) {
+            // Stored under its hash already, so these bytes are known to be right.
+            uploads.record(id, std::time::Instant::now());
             continue;
         }
         let entry = archive.by_name(&name)?;
         let bytes = crate::limits::read_capped(entry, crate::assets::MAX_ASSET_BYTES as u64, &name)?;
-        crate::assets::store_as(data_dir, &id, &bytes).with_context(|| format!("picture {name}"))?;
+        crate::assets::receive_as(data_dir, &id, &bytes, uploads)
+            .with_context(|| format!("picture {name}"))?;
         added += 1;
     }
     Ok(added)
@@ -805,6 +807,8 @@ mod tests {
         assert_eq!(missing_pictures(&incoming, dir.path()), 1);
         let error = store_pictures(std::io::Cursor::new(&file), dir.path(), &uploads).unwrap_err();
         assert!(format!("{error:#}").contains("do not give its id"), "{error:#}");
+        let now = std::time::Instant::now();
+        assert!(!uploads.is_fresh(&AssetId::from(&wrong[PICTURES.len()..]), now), "nor recorded as fresh");
         assert!(crate::assets::list(dir.path()).unwrap().is_empty());
         let leftovers = std::fs::read_dir(dir.path().join("assets")).map_or(0, |entries| entries.count());
         assert_eq!(leftovers, 0, "not even a temporary file");

@@ -209,10 +209,14 @@ async fn send(sender: &mut SplitSink<WebSocket, Message>, message: &ServerMsg) -
 
 /// Cross-site WebSocket hijacking protection: browsers attach cookies to cross-origin WebSocket
 /// upgrades, so the `Origin` must be this server (same host and port) or explicitly allowed.
-/// Requests without `Origin` come from non-browser clients and are allowed.
+/// Requests without `Origin` come from non-browser clients and are allowed; an `Origin` that is
+/// not plain ASCII is no origin of this server and is refused, not taken for a missing one.
 pub fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
-    let Some(origin) = headers.get("origin").and_then(|value| value.to_str().ok()) else {
+    let Some(origin) = headers.get("origin") else {
         return true;
+    };
+    let Ok(origin) = origin.to_str() else {
+        return false;
     };
     if allowed.iter().any(|candidate| candidate == origin) {
         return true;
@@ -224,6 +228,8 @@ pub fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderValue;
+
     use super::*;
 
     fn headers(origin: Option<&str>, host: &str) -> HeaderMap {
@@ -250,5 +256,12 @@ mod tests {
     #[test]
     fn missing_origin_is_allowed() {
         assert!(origin_allowed(&headers(None, "localhost:8080"), &[]));
+    }
+
+    #[test]
+    fn an_origin_that_is_not_ascii_is_refused() {
+        let mut non_ascii = headers(None, "localhost:8080");
+        non_ascii.insert("origin", HeaderValue::from_bytes(b"http://evil\xe9.example").unwrap());
+        assert!(!origin_allowed(&non_ascii, &[]));
     }
 }

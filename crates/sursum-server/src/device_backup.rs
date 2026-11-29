@@ -219,7 +219,7 @@ pub fn stage(
 
 /// Adds the backup's pictures to the store, each recorded as fresh in `uploads` before it is
 /// stored (also one the store has already); a picture whose bytes do not match its name is
-/// skipped before anything is written (the store names pictures by their hash).
+/// skipped before anything is written or recorded (the store names pictures by their hash).
 fn restore_pictures(
     data_dir: &Path,
     archive: &mut zip::ZipArchive<&std::fs::File>,
@@ -230,14 +230,13 @@ fn restore_pictures(
         let entry = archive.by_index(index).map_err(|error| RestoreError::NotABackup(error.to_string()))?;
         let Ok(name) = entry.name() else { continue };
         let Some(id) = name.strip_prefix(ASSETS_PREFIX).map(AssetId::from) else { continue };
-        uploads.record(id.clone(), std::time::Instant::now());
         let limit = crate::assets::MAX_ASSET_BYTES as u64;
         let Ok(bytes) = crate::limits::read_capped(entry, limit, "a picture") else {
             tracing::warn!(%id, "skipping a picture larger than any upload");
             continue;
         };
         use crate::assets::AssetError;
-        match crate::assets::store_as(data_dir, &id, &bytes) {
+        match crate::assets::receive_as(data_dir, &id, &bytes, uploads) {
             Ok(()) => restored += 1,
             Err(AssetError::WrongId | AssetError::UnsupportedType | AssetError::TooLarge) => {
                 tracing::warn!(%id, "skipping a picture that does not match its name");
@@ -447,8 +446,11 @@ mod tests {
 
         let new = tempfile::tempdir().unwrap();
         drop(device(new.path(), "new-pin", "new-token", &["Gamma"]));
-        let summary = stage(new.path(), &forged, &fresh_for_ten_minutes()).unwrap();
+        let uploads = fresh_for_ten_minutes();
+        let summary = stage(new.path(), &forged, &uploads).unwrap();
         assert_eq!((summary.songs, summary.pictures), (1, 0));
+        let forged_id = AssetId(format!("{}.png", "a".repeat(64)));
+        assert!(!uploads.is_fresh(&forged_id, std::time::Instant::now()), "nor recorded as fresh");
         assert!(crate::assets::list(new.path()).unwrap().is_empty());
         let leftovers = std::fs::read_dir(new.path().join("assets")).map_or(0, |entries| entries.count());
         assert_eq!(leftovers, 0, "not even a temporary file");

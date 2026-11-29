@@ -104,14 +104,21 @@ pub fn receive(data_dir: &Path, bytes: &[u8], uploads: &RecentUploads) -> Result
     Ok(id)
 }
 
-/// Stores a picture that arrived filed under `id` (in a `.sursum` file or a device backup), like
-/// [`store`], but only if its bytes give that id: a mismatch is refused before anything is
-/// written, so a file can neither plant a picture under another one's id nor leave stray pictures
-/// behind. The caller records the id as a fresh upload first (the file's sets may use it).
-pub fn store_as(data_dir: &Path, id: &AssetId, bytes: &[u8]) -> Result<(), AssetError> {
+/// Stores a picture that arrived filed under `id` (in a `.sursum` file or a device backup) only if
+/// its bytes give that id, and counts it as a fresh upload before its file appears (the file's
+/// sets may use it, ADR 0030). A mismatch is refused before anything is written or recorded, so a
+/// file can neither plant a picture under another one's id nor leave stray pictures or "fresh"
+/// names behind.
+pub fn receive_as(
+    data_dir: &Path,
+    id: &AssetId,
+    bytes: &[u8],
+    uploads: &RecentUploads,
+) -> Result<(), AssetError> {
     if id_of(bytes)? != *id {
         return Err(AssetError::WrongId);
     }
+    uploads.record(id.clone(), Instant::now());
     write_within(data_dir, id, bytes, MAX_TOTAL_BYTES)
 }
 
@@ -296,15 +303,18 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_filed_under_another_id_is_refused_before_it_is_written() {
+    fn a_picture_filed_under_another_id_is_neither_written_nor_recorded() {
         let dir = tempfile::tempdir().unwrap();
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
         let other = id_of(b"\x89PNG\r\n\x1a\nsomething else").unwrap();
-        assert_eq!(store_as(dir.path(), &other, PNG), Err(AssetError::WrongId));
+        assert_eq!(receive_as(dir.path(), &other, PNG, &uploads), Err(AssetError::WrongId));
         assert!(!dir.path().join(FOLDER).exists(), "nothing written, not even the folder");
+        assert!(!uploads.is_fresh(&other, Instant::now()), "a refused name is not fresh");
         let id = id_of(PNG).unwrap();
-        store_as(dir.path(), &id, PNG).unwrap();
+        receive_as(dir.path(), &id, PNG, &uploads).unwrap();
         assert_eq!(list(dir.path()).unwrap().len(), 1);
         assert!(exists(dir.path(), &id));
+        assert!(uploads.is_fresh(&id, Instant::now()));
     }
 
     #[test]
