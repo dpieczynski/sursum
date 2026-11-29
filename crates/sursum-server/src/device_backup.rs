@@ -219,7 +219,7 @@ pub fn stage(
 
 /// Adds the backup's pictures to the store, each recorded as fresh in `uploads` before it is
 /// stored (also one the store has already); a picture whose bytes do not match its name is
-/// skipped (the store names pictures by their hash).
+/// skipped before anything is written (the store names pictures by their hash).
 fn restore_pictures(
     data_dir: &Path,
     archive: &mut zip::ZipArchive<&std::fs::File>,
@@ -229,16 +229,17 @@ fn restore_pictures(
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|error| RestoreError::NotABackup(error.to_string()))?;
         let Ok(name) = entry.name() else { continue };
-        let Some(id) = name.strip_prefix(ASSETS_PREFIX).map(str::to_owned) else { continue };
-        uploads.record(AssetId::from(id.as_str()), std::time::Instant::now());
+        let Some(id) = name.strip_prefix(ASSETS_PREFIX).map(AssetId::from) else { continue };
+        uploads.record(id.clone(), std::time::Instant::now());
         let limit = crate::assets::MAX_ASSET_BYTES as u64;
         let Ok(bytes) = crate::limits::read_capped(entry, limit, "a picture") else {
             tracing::warn!(%id, "skipping a picture larger than any upload");
             continue;
         };
-        match crate::assets::store(data_dir, &bytes) {
-            Ok(stored) if stored.as_str() == id => restored += 1,
-            Ok(_) | Err(crate::assets::AssetError::UnsupportedType | crate::assets::AssetError::TooLarge) => {
+        use crate::assets::AssetError;
+        match crate::assets::store_as(data_dir, &id, &bytes) {
+            Ok(()) => restored += 1,
+            Err(AssetError::WrongId | AssetError::UnsupportedType | AssetError::TooLarge) => {
                 tracing::warn!(%id, "skipping a picture that does not match its name");
             }
             Err(error) => return Err(RestoreError::Failed(error.into())),
@@ -424,6 +425,33 @@ mod tests {
             .any(|entry| entry.file_name().to_string_lossy().ends_with("-before-restore.db"));
         assert!(replaced, "the replaced database is kept in backups/");
         assert!(!apply_staged(new.path()).unwrap(), "nothing is staged any more");
+    }
+
+    #[test]
+    fn a_backup_picture_filed_under_another_id_is_skipped_before_it_is_written() {
+        let old = tempfile::tempdir().unwrap();
+        drop(device(old.path(), "old-pin", "old-token", &["Alfa"]));
+        let mut backup = backup_of(old.path());
+        // The same backup with one more entry: a picture under a name its bytes do not give.
+        let mut forged = tempfile::tempfile().unwrap();
+        let mut original = zip::ZipArchive::new(&mut backup).unwrap();
+        let mut zip = zip::ZipWriter::new(&mut forged);
+        for index in 0..original.len() {
+            zip.raw_copy_file(original.by_index(index).unwrap()).unwrap();
+        }
+        let wrong = format!("{ASSETS_PREFIX}{}.png", "a".repeat(64));
+        zip.start_file(wrong, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(PNG).unwrap();
+        zip.finish().unwrap();
+        forged.rewind().unwrap();
+
+        let new = tempfile::tempdir().unwrap();
+        drop(device(new.path(), "new-pin", "new-token", &["Gamma"]));
+        let summary = stage(new.path(), &forged, &fresh_for_ten_minutes()).unwrap();
+        assert_eq!((summary.songs, summary.pictures), (1, 0));
+        assert!(crate::assets::list(new.path()).unwrap().is_empty());
+        let leftovers = std::fs::read_dir(new.path().join("assets")).map_or(0, |entries| entries.count());
+        assert_eq!(leftovers, 0, "not even a temporary file");
     }
 
     #[test]

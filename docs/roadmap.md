@@ -177,7 +177,7 @@ process should be back in about 10 s instead of 15.5 s.
 - [ ] G. Program edge cases: `next_step` with only unplayable items, `is_pause` from the frozen
   deck (ADR 0005), the remote's previous/next item from the server rather than worked out in the
   browser (hard rule 1)
-- [ ] H. Pictures from `.sursum` files and device backups are checked before they are written; a
+- [x] H. Pictures from `.sursum` files and device backups are checked before they are written; a
   non-ASCII `Host` header is refused
 - [ ] I. Polish texts outside `Msg` moved into it; the desktop program logs a failed window; the
   update sheet cannot stay locked when the status names no version
