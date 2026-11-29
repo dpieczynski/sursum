@@ -4,6 +4,8 @@
 
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1250};
 
+use super::warning::{Warning, WarningKind};
+
 /// How a file's text was obtained, for the import report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decoding {
@@ -13,6 +15,18 @@ pub enum Decoding {
     AssumedWindows1250,
     /// Bytes invalid in the file's own encoding were replaced with U+FFFD.
     Damaged,
+}
+
+impl Decoding {
+    /// The import warning for a file decoded this way, if any (songs and sets alike).
+    pub fn warning(self) -> Option<Warning> {
+        let kind = match self {
+            Decoding::Clean => return None,
+            Decoding::AssumedWindows1250 => WarningKind::AssumedWindows1250,
+            Decoding::Damaged => WarningKind::InvalidBytes,
+        };
+        Some(Warning { line: None, kind })
+    }
 }
 
 /// Decodes an XML file. Returns the text and how it was obtained.

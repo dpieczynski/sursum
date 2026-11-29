@@ -338,7 +338,10 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::HelpRefrain => {
             "Refren zacznij od „Ref.”. Samo „Ref.” w osobnym akapicie powtarza refren w tym miejscu."
         }
-        Msg::HelpSlide => "„||” na końcu linii zaczyna nowy slajd; za długa zwrotka i tak podzieli się sama.",
+        Msg::HelpSlide => {
+            "„||” na końcu linii zaczyna nowy slajd. Za długa zwrotka podzieli się sama; linia „---” \
+             wskazuje, gdzie najlepiej."
+        }
         Msg::HelpOpenSong => "Można też pisać jak w OpenSong: [V1], [C], [B] na początku sekcji.",
         Msg::HelpKeys => "Ctrl+S zapisuje, Ctrl+Enter zapisuje i pokazuje, Esc zamyka.",
         Msg::Advanced => "Zaawansowane",

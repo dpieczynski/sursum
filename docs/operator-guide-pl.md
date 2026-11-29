@@ -125,7 +125,8 @@ Ref.
 
 - Zwrotki oddziela pusta linia; numer na początku („1.”) można pominąć.
 - Refren zaczyna się od „Ref.”. Samo „Ref.” w osobnym akapicie powtarza refren w tym miejscu.
-- „||” na końcu linii zaczyna nowy slajd; za długa zwrotka i tak podzieli się sama.
+- „||” na końcu linii zaczyna nowy slajd. Za długa zwrotka podzieli się sama; linia „---”
+  wskazuje, gdzie najlepiej.
 - Przyciski **+ Zwrotka**, **+ Refren**, **+ Most**, **Nowy slajd** wstawiają to w miejscu kursora.
 - Obok widać slajdy dokładnie tak, jak pojawią się na ekranie.
 - **Zapisz** zapisuje pieśń; **Zapisz i pokaż na ekranie** od razu ją wyświetla. Zamknięcie z

@@ -225,24 +225,50 @@ pub struct ServiceSet {
     pub church: Option<ChurchId>,
 }
 
-/// True for a set date as the remote's date field gives it: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`.
-/// Such text sorts like the dates it names.
+/// True for a set date as the remote's date field gives it: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`,
+/// naming a real day (leap years included) and time. Such text sorts like the dates it names.
 pub fn is_set_date(text: &str) -> bool {
-    let digits =
-        |part: &str, length: usize| part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit());
     let (day, time) = match text.split_once('T') {
         Some((day, time)) => (day, Some(time)),
         None => (text, None),
     };
     let mut parts = day.split('-');
-    let day_ok = matches!(
-        (parts.next(), parts.next(), parts.next(), parts.next()),
-        (Some(year), Some(month), Some(day), None) if digits(year, 4) && digits(month, 2) && digits(day, 2)
-    );
-    let time_ok = time.is_none_or(|time| {
-        matches!(time.split_once(':'), Some((hours, minutes)) if digits(hours, 2) && digits(minutes, 2))
+    let day_ok = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(year), Some(month), Some(day), None) => {
+            match (number(year, 4), number(month, 2), number(day, 2)) {
+                (Some(year), Some(month), Some(day)) => (1..=days_in_month(year, month)).contains(&day),
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    let time_ok = time.is_none_or(|time| match time.split_once(':') {
+        Some((hours, minutes)) => {
+            number(hours, 2).is_some_and(|hours| hours < 24)
+                && number(minutes, 2).is_some_and(|minutes| minutes < 60)
+        }
+        None => false,
     });
     day_ok && time_ok
+}
+
+/// The value of exactly `length` ASCII digits (no sign, no spaces), else `None`.
+fn number(part: &str, length: usize) -> Option<u32> {
+    (part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| part.parse().ok())
+        .flatten()
+}
+
+/// Days in `month` (1-12) of `year` in the Gregorian calendar; 0 for a month that does not exist.
+fn days_in_month(year: u32, month: u32) -> u32 {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 
 impl ServiceSet {
@@ -286,10 +312,31 @@ mod tests {
 
     #[test]
     fn set_dates_are_days_with_an_optional_time() {
-        for good in ["2026-11-22", "2026-11-22T10:00"] {
+        for good in [
+            "2026-11-22",
+            "2026-11-22T10:00",
+            "2028-02-29",
+            "2000-02-29",
+            "2026-12-31T23:59",
+            "2026-01-01T00:00",
+        ] {
             assert!(is_set_date(good), "{good}");
         }
         for bad in ["", "22.11.2026", "2026-11-2", "2026-11-22T10", "2026-11-22 10:00", "2026-11-22-01"] {
+            assert!(!is_set_date(bad), "{bad}");
+        }
+        let impossible = [
+            "2026-13-45T25:99",
+            "2026-00-10",
+            "2026-11-00",
+            "2026-11-31",
+            "2026-02-29",
+            "1900-02-29",
+            "2026-11-22T24:00",
+            "2026-11-22T10:60",
+            "2026-+1-22",
+        ];
+        for bad in impossible {
             assert!(!is_set_date(bad), "{bad}");
         }
     }
