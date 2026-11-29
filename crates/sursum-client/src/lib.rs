@@ -212,7 +212,9 @@ pub fn backoff_ms(failed_attempts: u32) -> u32 {
 fn heartbeat(weak: &Weak<Inner>) {
     let Some(inner) = weak.upgrade() else { return };
     let now = now_ms();
-    match inner.status.get_untracked() {
+    // The status signal belongs to the component that connected; once it is gone, so is the job.
+    let Some(status) = inner.status.try_get_untracked() else { return };
+    match status {
         // The link is dead without a close event: open a new socket now (the old one is
         // detached and closed), so the status never claims a connection that is gone.
         Status::Connected if now - inner.last_heard_ms.get() > SILENCE_LIMIT_MS => open(&inner),

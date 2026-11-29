@@ -79,7 +79,7 @@ browsers:
 browsers-stop:
     -podman stop sursum-chromedriver sursum-wpedriver sursum-webkitgtkdriver
 
-# Browser tests of the shared drawing crate: font fitting, and no panic after unmounting (needs
+# Browser tests of the shared drawing crate: font fitting, and late work after unmounting (needs
 # `just browsers`).
 test-wasm:
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER_REMOTE=http://127.0.0.1:9515 \

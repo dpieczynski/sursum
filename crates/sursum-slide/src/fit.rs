@@ -62,19 +62,30 @@ thread_local! {
 /// A measurer that is not laid out (inside `display: none`, e.g. a preview hidden on a narrow
 /// layout) has no size, so everything would seem to fit: then the smallest size is returned and
 /// nothing is cached, so a hidden preview never spoils the size of a visible one. Callers fit
-/// again when the measurer is laid out (`SlidePreview` watches for that).
+/// again when the measurer is laid out (`SlidePreview` watches for that). The same holds for a
+/// measurer that loses its size while the fonts load (its preview was unmounted or hidden).
 pub async fn fit_deck(deck: &Deck, content: Rect, measurer: &web_sys::HtmlElement) -> Fit {
-    if measurer.client_width() == 0 || measurer.client_height() == 0 {
-        return Fit { font_px: THEME.min_font_px, wrap: false };
+    let unmeasured = Fit { font_px: THEME.min_font_px, wrap: false };
+    if !laid_out(measurer) {
+        return unmeasured;
     }
     let key = FitKey { fit_group: deck.fit_group.clone(), content: (content.width, content.height) };
     if let Some(fit) = CACHE.with(|cache| cache.borrow().get(&key).copied()) {
         return fit;
     }
     dom::fonts_ready().await;
+    if !laid_out(measurer) {
+        return unmeasured;
+    }
     let fit = measure(deck, content, measurer);
     CACHE.with(|cache| cache.borrow_mut().insert(key, fit));
     fit
+}
+
+/// Whether `measurer` has a size: a detached element or one inside `display: none` has none,
+/// and in it everything would seem to fit.
+fn laid_out(measurer: &web_sys::HtmlElement) -> bool {
+    measurer.client_width() > 0 && measurer.client_height() > 0
 }
 
 /// Builds hidden text boxes for every text slide and searches for the largest size that fits.

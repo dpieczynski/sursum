@@ -53,8 +53,10 @@ impl Maintenance {
     }
 
     /// Follows the update to `version` until it has ended (after an accepted upload).
+    ///
+    /// Called after an await (an upload, a status answer); does nothing if the app is gone.
     pub fn start(self, version: String) {
-        let following = self.0.with_untracked(Option::is_some);
+        let Some(following) = self.0.try_with_untracked(Option::is_some) else { return };
         self.0.set(Some(Followed { version, phase: Phase::Writing }));
         if !following {
             leptos::task::spawn_local(follow(self.0));
