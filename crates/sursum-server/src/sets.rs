@@ -23,8 +23,9 @@ struct Deleted {
     was_active: bool,
 }
 
-/// The sets kept by the server.
-#[derive(Debug, Default)]
+/// The sets kept by the server. `Clone` lets the state actor change a copy and keep it only
+/// once the change is stored.
+#[derive(Debug, Default, Clone)]
 pub struct SetStore {
     sets: Vec<ServiceSet>,
     active: Option<SetId>,
