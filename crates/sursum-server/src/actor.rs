@@ -512,7 +512,7 @@ impl AppState {
         let sets = database.load_sets().context("loading sets")?;
         let sets =
             sets.into_iter().filter(|set| shown_here(config.installation, church.as_ref(), set)).collect();
-        let active_set: Option<SetId> = database.setting(ACTIVE_SET_KEY).context("loading the active set")?;
+        let active_set = stored_active_set(&database).context("loading the active set")?;
         let songs = database.load_songs().context("loading the song library")?;
         let reviews =
             database.songs_in_review().context("loading the songs in review")?.into_iter().collect();
@@ -840,10 +840,14 @@ impl AppState {
         self.change_sets(|sets| Ok(SetWrite::Save(sets.add(copy).id.clone())))
     }
 
-    /// The live versions of a set and the set each holds, best first (the shown one first).
-    fn set_version_bodies(&self, set_id: &SetId) -> Option<Vec<(VersionId, bool, ServiceSet)>> {
-        let heads = self.database.set_heads(set_id).ok()?;
-        let shown = heads.current()?.id().clone();
+    /// The live versions of a set and the set each holds, best first (the shown one first);
+    /// `None` for a set the database does not know.
+    fn set_version_bodies(
+        &self,
+        set_id: &SetId,
+    ) -> anyhow::Result<Option<Vec<(VersionId, bool, ServiceSet)>>> {
+        let heads = self.database.set_heads(set_id)?;
+        let Some(shown) = heads.current().map(|version| version.id().clone()) else { return Ok(None) };
         let versions = heads
             .ranked()
             .into_iter()
@@ -852,13 +856,19 @@ impl AppState {
                 Some((version.id().clone(), version.id() == &shown, set))
             })
             .collect();
-        Some(versions)
+        Ok(Some(versions))
     }
 
     /// Every live version of a set this device shows, for the comparison screen.
     fn set_versions(&self, set_id: &SetId) -> Option<sursum_protocol::SetVersions> {
         self.sets.get(set_id)?;
-        let versions = self.set_version_bodies(set_id)?;
+        let versions = match self.set_version_bodies(set_id) {
+            Ok(versions) => versions?,
+            Err(error) => {
+                tracing::error!(?error, "could not read a set's versions");
+                return None;
+            }
+        };
         let sets: Vec<ServiceSet> = versions.iter().map(|(_, _, set)| set.clone()).collect();
         let views = versions
             .iter()
@@ -893,7 +903,8 @@ impl AppState {
     fn keep_set_version(&mut self, set_id: &SetId, version: &str, add: &[ItemId]) -> Result<(), ErrorCode> {
         self.sets.get(set_id).ok_or(ErrorCode::NotFound)?;
         let keep = VersionId::parse(version).ok_or(ErrorCode::NotFound)?;
-        let versions = self.set_version_bodies(set_id).ok_or(ErrorCode::NotFound)?;
+        let versions =
+            stored(self.set_version_bodies(set_id), "the set review")?.ok_or(ErrorCode::NotFound)?;
         let (kept, others): (Vec<_>, Vec<_>) = versions.into_iter().partition(|(id, _, _)| id == &keep);
         let (_, _, kept) = kept.into_iter().next().ok_or(ErrorCode::NotFound)?;
         let others: Vec<ServiceSet> = others.into_iter().map(|(_, _, set)| set).collect();
@@ -905,7 +916,9 @@ impl AppState {
         Ok(())
     }
 
-    /// Reads the sets this device shows again, keeping the active one if it is still there.
+    /// Reads the sets this device shows again, and which one is active, as a start would: memory
+    /// and the next start then agree (after the desktop program chose another church and back,
+    /// the set stored as active, not a fallback of the church in between).
     fn reload_sets(&mut self) {
         match self.database.sets_in_review() {
             Ok(reviews) => self.set_reviews = reviews.into_iter().collect(),
@@ -915,7 +928,11 @@ impl AppState {
             Ok(sets) => {
                 let shown =
                     sets.into_iter().filter(|set| shown_here(self.installation, self.church.as_ref(), set));
-                self.sets = SetStore::new(shown.collect(), self.sets.active_id().cloned());
+                let active = stored_active_set(&self.database).unwrap_or_else(|error| {
+                    tracing::error!(?error, "could not read the active set");
+                    self.sets.active_id().cloned()
+                });
+                self.sets = SetStore::new(shown.collect(), active);
             }
             Err(error) => tracing::error!(?error, "could not read the sets"),
         }
@@ -1367,6 +1384,11 @@ fn stored<T>(result: anyhow::Result<T>, what: &str) -> Result<T, ErrorCode> {
     })
 }
 
+/// The set stored as active; `None` also when no set was left to be active (stored as `null`).
+fn stored_active_set(database: &Database) -> anyhow::Result<Option<SetId>> {
+    Ok(database.setting::<Option<SetId>>(ACTIVE_SET_KEY)?.flatten())
+}
+
 /// What a set command changed, stored before the change is kept (`AppState::change_sets`).
 /// Which set is active is always stored with it.
 enum SetWrite {
@@ -1451,14 +1473,34 @@ mod tests {
     use super::*;
     use crate::platform::FixedPlatform;
 
-    /// A freshly started device (demo songs and the demo set, which is active) with its data
-    /// folder.
+    /// A freshly started device with a screen (demo songs and the demo set, which is active)
+    /// with its data folder.
     fn started() -> (tempfile::TempDir, AppState) {
+        started_as(sursum_protocol::Installation::Screen)
+    }
+
+    fn started_as(installation: sursum_protocol::Installation) -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::with_data_dir(dir.path());
-        let platform = FixedPlatform(Some("boot-1".to_owned()));
-        let state = AppState::load(&config, Database::in_memory().unwrap(), &platform).unwrap();
+        let state = load(dir.path(), installation);
         (dir, state)
+    }
+
+    /// The state as a start in `data_dir` restores it.
+    fn load(data_dir: &std::path::Path, installation: sursum_protocol::Installation) -> AppState {
+        let config = Config { installation, ..Config::with_data_dir(data_dir) };
+        let platform = FixedPlatform(Some("boot-1".to_owned()));
+        AppState::load(&config, Database::open(data_dir).unwrap(), &platform).unwrap()
+    }
+
+    /// Makes the device know another church, as a library file from its devices would.
+    fn learn_church(state: &mut AppState, name: &str) -> sursum_protocol::ChurchId {
+        let elsewhere = Database::in_memory().unwrap();
+        let church = elsewhere.name_church(name).unwrap().unwrap();
+        let heads = elsewhere.church_heads(&church).unwrap();
+        let known = state.database.church_heads(&church).unwrap();
+        state.database.store_church_heads(&church, &known, &heads).unwrap();
+        state.reload_churches();
+        church
     }
 
     fn apply(state: &mut AppState, command: &Command) -> CmdOutcome {
@@ -1475,11 +1517,28 @@ mod tests {
         state.sets.active_id().cloned().unwrap()
     }
 
-    /// Everything a remote, the screen and the next start would see.
-    fn everything(state: &AppState) -> (RemoteState, ScreenState, Vec<ServiceSet>, Option<SetId>) {
-        let stored_sets = state.database.load_sets().unwrap();
-        let stored_active = state.database.setting(ACTIVE_SET_KEY).unwrap();
-        (state.remote_state(), state.screen_state(), stored_sets, stored_active)
+    /// Everything a remote, the screen, the program and the next start would see.
+    #[derive(Debug, PartialEq)]
+    struct Everything {
+        remote: RemoteState,
+        screen: ScreenState,
+        program: Program,
+        stored_sets: Vec<ServiceSet>,
+        stored_active: Option<SetId>,
+        stored_churches: Vec<crate::db::Church>,
+        stored_church: Option<sursum_protocol::ChurchId>,
+    }
+
+    fn everything(state: &AppState) -> Everything {
+        Everything {
+            remote: state.remote_state(),
+            screen: state.screen_state(),
+            program: state.program.clone(),
+            stored_sets: state.database.load_sets().unwrap(),
+            stored_active: stored_active_set(&state.database).unwrap(),
+            stored_churches: state.database.churches().unwrap(),
+            stored_church: state.database.this_church().unwrap(),
+        }
     }
 
     #[test]
@@ -1487,7 +1546,7 @@ mod tests {
         let (dir, mut state) = started();
         let demo = active_set(&state);
         applied(&mut state, &Command::NameChurch { name: "Tulce".into() });
-        let church = state.church.clone().unwrap();
+        let elsewhere = learn_church(&mut state, "Gowarzewo");
         applied(&mut state, &Command::NewSet { name: "Środa".into(), date: None });
         let other = active_set(&state);
         applied(&mut state, &Command::NewSet { name: "Piątek".into(), date: None });
@@ -1521,13 +1580,13 @@ mod tests {
             Command::DeleteSet { set_id: other },
             Command::UndoDeleteSet,
             Command::KeepSetVersion { set_id: demo, version, add: Vec::new() },
-            Command::NameChurch { name: "Gowarzewo".into() },
-            Command::UseChurch { church_id: church },
+            Command::NameChurch { name: "Parafia w Tulcach".into() },
+            Command::UseChurch { church_id: elsewhere },
         ];
         for command in commands {
             let outcome = apply(&mut state, &command);
             assert_eq!(outcome, CmdOutcome::Rejected { code: ErrorCode::StorageFailed }, "{command:?}");
-            assert!(everything(&state) == before, "{command:?} changed the state");
+            assert_eq!(everything(&state), before, "{command:?} changed the state");
         }
 
         // What undo can bring back survived the refused attempts.
@@ -1546,6 +1605,39 @@ mod tests {
         let stored = state.database.load_sets().unwrap();
         let stored = stored.iter().find(|set| set.id == created).unwrap();
         assert_eq!(Some(stored), state.sets.get(&created));
-        assert_eq!(state.database.setting::<SetId>(ACTIVE_SET_KEY).unwrap(), Some(created));
+        assert_eq!(stored_active_set(&state.database).unwrap(), Some(created));
+    }
+
+    #[test]
+    fn a_device_whose_last_set_was_deleted_starts_again_without_an_active_set() {
+        let (dir, mut state) = started();
+        let demo = active_set(&state);
+        applied(&mut state, &Command::DeleteSet { set_id: demo });
+        assert_eq!(state.sets.active_id(), None);
+        drop(state);
+        let state = load(dir.path(), sursum_protocol::Installation::Screen);
+        assert_eq!(state.sets.active_id(), None);
+        assert!(state.remote_state().sets.is_empty());
+    }
+
+    #[test]
+    fn after_choosing_another_church_and_back_the_active_set_is_the_one_a_start_picks() {
+        let installation = sursum_protocol::Installation::Library;
+        let (dir, mut state) = started_as(installation);
+        applied(&mut state, &Command::NameChurch { name: "Tulce".into() });
+        let tulce = state.church.clone().unwrap();
+        let gowarzewo = learn_church(&mut state, "Gowarzewo");
+        applied(&mut state, &Command::NewSet { name: "Środa".into(), date: None });
+        let chosen = active_set(&state);
+        applied(&mut state, &Command::NewSet { name: "Piątek".into(), date: None });
+        applied(&mut state, &Command::ActivateSet { set_id: chosen.clone() });
+
+        // Gowarzewo has no sets yet: nothing is active there, and nothing is stored about it.
+        applied(&mut state, &Command::UseChurch { church_id: gowarzewo });
+        assert_eq!(state.sets.active_id(), None);
+        applied(&mut state, &Command::UseChurch { church_id: tulce });
+        assert_eq!(state.sets.active_id(), Some(&chosen));
+        drop(state);
+        assert_eq!(load(dir.path(), installation).sets.active_id(), Some(&chosen));
     }
 }

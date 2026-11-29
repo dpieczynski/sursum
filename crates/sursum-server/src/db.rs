@@ -421,10 +421,15 @@ impl Database {
     ) -> anyhow::Result<T> {
         self.connection.execute_batch("BEGIN IMMEDIATE")?;
         match work(self) {
-            Ok(value) => {
-                self.connection.execute_batch("COMMIT")?;
-                Ok(value)
-            }
+            Ok(value) => match self.connection.execute_batch("COMMIT") {
+                Ok(()) => Ok(value),
+                Err(error) => {
+                    // A failed COMMIT can leave the transaction open, and every later write
+                    // would fail inside it.
+                    let _ = self.connection.execute_batch("ROLLBACK");
+                    Err(error.into())
+                }
+            },
             Err(error) => {
                 let _ = self.connection.execute_batch("ROLLBACK");
                 Err(error)
