@@ -33,3 +33,4 @@ supersedes the old one instead of editing it.
 | [0025](0025-versioned-songs-and-sets.md) | Songs and sets keep their identity and get versions; more changes win, the other version waits for review; sets per church with a date; one `.sursum` file with sets and pictures; no migration (built 2026-11-20, roadmap Y1) |
 | [0026](0026-public-release-images.md) | Public release images: no administrator SSH key (owners add one on the persistent partition), a package list and a GPL sources offer with every release, pinned release actions |
 | [0027](0027-wpe-replaces-chromium.md) | WPE WebKit's MiniBrowser on DRM replaces Chromium under cage: no compositor, our trixie rebuild of 2.54, the kiosk starts once the server answers (supersedes ADR 0009's engine choice) |
+| [0030](0030-no-wall-clock-decisions.md) | Nothing depends on the wall clock being right: ordering and expiry use counters, row order or the monotonic clock; backups are numbered, not dated |

@@ -1255,7 +1255,11 @@ async fn the_parish_logo_is_stored_and_reaches_the_screen_after_a_restart() {
 async fn removing_the_logo_turns_its_cover_black_and_undo_brings_back_only_that_logo() {
     use sursum_protocol::ErrorCode;
     let dir = tempfile::tempdir().unwrap();
-    let server = start(dir.path(), "boot-1").await;
+    let mut config = Config::with_data_dir(dir.path());
+    config.listen = "127.0.0.1:0".parse().unwrap();
+    config.access = sursum_server::auth::AccessMode::Local;
+    config.fresh_upload = Duration::ZERO;
+    let server = sursum_server::start(config, &FixedPlatform(Some("boot-1".to_owned()))).await.unwrap();
     let first = upload_picture(&server, b"synthetic logo to remove").await;
     let mut remote = connect(&server, Role::Remote, "admin").await;
     let mut screen = connect(&server, Role::Screen, "screen").await;
@@ -1277,8 +1281,8 @@ async fn removing_the_logo_turns_its_cover_black_and_undo_brings_back_only_that_
     }
     assert_eq!(remote_state.program.overlay, Overlay::Black);
 
-    // While undo can bring it back, the clean-up of unused pictures keeps it, however old.
-    age_picture(dir.path(), &first);
+    // While undo can bring it back, the clean-up of unused pictures keeps it, however old (this
+    // server counts no upload as fresh).
     assert_eq!(clean_up_pictures(&server).await.pictures, 0);
     assert!(sursum_server::assets::exists(dir.path(), &first));
     let undo = Command::UndoRemoveLogo;
@@ -1321,13 +1325,6 @@ async fn removing_the_logo_turns_its_cover_black_and_undo_brings_back_only_that_
     let state = next_screen_state(&mut screen).await;
     assert_eq!((state.logo, state.overlay), (None, Overlay::Black), "stored, not only in memory");
     server.stop().await.unwrap();
-}
-
-/// Makes a picture older than the grace period that protects fresh uploads from the clean-up.
-fn age_picture(data_dir: &std::path::Path, id: &sursum_protocol::AssetId) {
-    let (path, _) = sursum_server::assets::locate(data_dir, id.as_str()).unwrap();
-    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(path).unwrap().set_modified(an_hour_ago).unwrap();
 }
 
 /// Runs "Usuń nieużywane obrazy" for real.

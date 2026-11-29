@@ -381,7 +381,13 @@ fn restore_database_if_migrated(data_dir: &Path, trial: &Trial) -> anyhow::Resul
         .context("the new system changed the database and its pre-update copy is gone")?;
     let aside = data_dir.join(ROLLED_BACK_DIR);
     std::fs::create_dir_all(&aside)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // The date only helps a person; the random part keeps a clock that went back from reusing an
+    // earlier name and replacing what that rollback set aside (ADR 0030).
+    let stamp = format!(
+        "{}-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    );
     for suffix in ["", "-wal", "-shm"] {
         let file = data_dir.join(format!("{}{suffix}", crate::db::DATABASE_FILE));
         let Ok(metadata) = std::fs::metadata(&file) else { continue };

@@ -269,14 +269,21 @@ pub fn missing_pictures(incoming: &Incoming, data_dir: &Path) -> u32 {
     u32::try_from(missing).unwrap_or(u32::MAX)
 }
 
-/// Stores the file's pictures this device does not have; returns how many. Each is read through
+/// Stores the file's pictures this device does not have; returns how many. Every picture in the
+/// file counts as a fresh upload from before it is stored until its sets are merged, so a
+/// clean-up in between never takes it. Each is read through
 /// the store's size cap and must hash to the id it is filed under, so a file cannot plant a
 /// picture under another one's id.
-pub fn store_pictures(reader: impl Read + Seek, data_dir: &Path) -> anyhow::Result<u32> {
+pub fn store_pictures(
+    reader: impl Read + Seek,
+    data_dir: &Path,
+    uploads: &crate::assets::RecentUploads,
+) -> anyhow::Result<u32> {
     let mut archive = zip::ZipArchive::new(reader).context("not a .sursum file")?;
     let mut added = 0;
     for name in picture_entries(&archive) {
         let id = AssetId::from(&name[PICTURES.len()..]);
+        uploads.record(id.clone(), std::time::Instant::now());
         if crate::assets::exists(data_dir, &id) {
             continue;
         }
