@@ -117,7 +117,7 @@ pub enum Command {
     SetScreenProfile { profile: ScreenProfile },
     /// Show or hide the calibration pattern on the screen (outside services only).
     Calibrate { on: bool },
-    /// Delete a song from the library (admin). Sets keep their items; the live deck is frozen.
+    /// Delete a song from the library. Sets keep their items; the live deck is frozen.
     DeleteSong { song_id: SongId },
     /// Names this device's church (ADR 0025): creates it if the device has none yet, else
     /// renames it (the new name reaches other devices with the next library file).

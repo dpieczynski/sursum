@@ -149,6 +149,54 @@ An external review of main was checked claim by claim; what held up is fixed in 
   through a read-only handle, which Windows refuses; files written by others are now synced
   through a writable handle and the tests run on Windows again
 
+## R2 — Fixes from the code review (2026-11-29)
+
+Four reviewers (one per area) read all of main; what held up when checked against the code is
+below, and the docs they found wrong were corrected the same day. Decided with the review: the
+church devices have no reliable clock (no RTC battery, no time server), and a dead WPE web
+process should be back in about 10 s instead of 15.5 s.
+
+- [ ] A. The program position survives a restart after the active set was switched while a
+  slide of the old set was live (`save_program` stored the active set); the screen shows black,
+  not the old slide, when a snapshot has nothing live
+- [ ] B. The remote never panics when a view closes during a debounce or a request (disposed
+  `StoredValue`s in `spawn_local`); `Stage` no longer leaks its resize-observer callback; a transition
+  overtaken during its first frame gives up; the client's timers use `performance.now()`
+- [ ] C. Set changes are written before they are applied, and a failed write is refused as
+  `storage_failed` instead of reported as done
+- [ ] D. Nothing orders or expires by the wall clock: backups rotate by sequence number, not by
+  their timestamp (after a clock step back, pruning deleted the newest); an ADR records that the
+  device has no reliable clock
+- [ ] E. A WebSocket send that cannot complete ends the session (so the screen guard acts); the
+  server stops gracefully on SIGTERM; a backup restore waits for no update and holds its lock
+  until the restart; an interrupted system-update upload leaves nothing behind; the screen
+  guard's grace is about 10 s
+- [ ] F. Editor and OpenSong edge cases: no warning for a `||` line, `---` in plain text is an
+  optional break, an empty first `<title>`/`<lyrics>` does not hide the second, empty sections,
+  decoding warnings for set files, real calendar dates in `is_set_date`
+- [ ] G. Program edge cases: `next_step` with only unplayable items, `is_pause` from the frozen
+  deck (ADR 0005), the remote's previous/next item from the server rather than worked out in the
+  browser (hard rule 1)
+- [ ] H. Pictures from `.sursum` files and device backups are checked before they are written; a
+  non-ASCII `Host` header is refused
+- [ ] I. Polish texts outside `Msg` moved into it; the desktop program logs a failed window; the
+  update sheet cannot stay locked when the status names no version
+- [ ] J. Tests: snapshots of every `Command` and the editor/device DTOs; e2e with two browser
+  remotes and the upload flows; the WPE pass of `just e2e` runs only the screen suites; search
+  measured on the Pi without the per-song allocations
+
+### Before the first Sunday
+
+What still stands between the code and the first service, gathered from the sections below:
+display power (CEC or PJLink) and the screen's real resolution in both churches (M1); the Tulce
+pillar zone and the last pew (M4); a full service with the pedal on the parish tablet,
+including the on-screen keyboard (M5) and the Android launcher's checklist (A1, on branch
+`spike/android-shell`); power cuts, late display and HDMI replug on the real displays (M4); the
+diagnostic boot and `just try` run once; the rebuilt WPE packages kept durably (S1); the Windows
+first run and Defender (D1); and the setup itself: two devices and a spare card, router
+reservations, a clean start (PIN, church, OpenSong import, calibration, logo) and one `.sursum`
+round trip between both devices and the Windows program.
+
 ## Y1 — Synchronizing songs and sets (ADR 0025)
 
 A song or a set keeps its identity and gets versions; when it was changed in two places the
@@ -222,7 +270,7 @@ packages: [plan-sync.md](plan-sync.md).
 - [x] First WebDriver tests (thirtyfour 0.38 + chromedriver in the container)
 - [x] Same tests on WPE WebKit: capability `wpe:browserOptions { binary: "cog", args: ["--automation", "--platform=headless", "--bg-color=black"] }` verified; WPE needs Mesa (`libgles2`, `libegl1`, `libgl1-mesa-dri`) or its renderer crashes
 - [x] Cross-compilation verified locally with zig 0.17.1 + cargo-zigbuild 0.24.1: `aarch64-unknown-linux-gnu.2.36` and `x86_64-pc-windows-gnu` (both 11 MB with the apps embedded)
-- [x] GitHub Actions CI, running on GitHub since 2026-11-16 (`just test-wasm` added 2026-11-16) (fmt, leptosfmt, clippy native + wasm32, `cargo test`, wasm-bindgen-test, trunk build + WASM size check, WebDriver e2e (Chromium; screen subset also on WPE, blocking), cargo-deny, cross builds)
+- [x] GitHub Actions CI, running on GitHub since 2026-11-16 (`just test-wasm` added 2026-11-16) (fmt, leptosfmt, clippy native + wasm32, `cargo test`, wasm-bindgen-test, trunk build + WASM size report, WebDriver e2e (Chromium; screen subset also on WPE, blocking), cargo-deny, cross builds)
 
 **Done when:** `just dev` gives auto-reload for both apps with a working WS echo using
 `sursum-protocol` types; `just build` produces one binary serving both apps; the first WebDriver
@@ -292,7 +340,7 @@ never run on Windows) is removed.
 
 ## M4 — Raspberry Pi deployment
 
-- [ ] Device image with rpi-image-gen (ADR 0013): `trixie-minbase-ab` + `image-rota`, layers `sursum-kiosk` and `sursum-device`, slot-shared `/var/lib/sursum`, pinned tool version. Written (`image/`, `just image <version>`, rpi-image-gen v2.9.0 in a podman container; ADR 0013 amendment of 2026-11-17: SSH key only, Ethernet only, preferred resolution, black boot) first build (about 12 min through QEMU) and first boot on a Pi 5 checked (2026-11-17): black screen then logo, all services up, release 0.1.2 committed after its trial, read-only root, kiosk localhost only, firewall, 64M journal, device backup restored. `sursum.local` works (Chromium on Linux, Android without a VPN); it fails in a Flatpak Firefox (no mDNS in the sandbox) and with Tailscale's DNS on, noted in the operator guide. Open: image is Pi 5 only (a Pi 4 blinks 7 times: no kernel), diagnostic boot switch (`just image <version> y`: firmware rainbow, kernel and systemd messages instead of black) ⚠ not yet built or booted. The data partition now grows to fill the card before its first mount (`sursum-grow-persistent`; checked on the Pi 5: 512M image partition grew to 26 GB on a 32 GB card, the second boot was a no-op; image 4 GB instead of 7.8)
+- [ ] Device image with rpi-image-gen (ADR 0013): `trixie-minbase-ab` + `image-rota`, layers `sursum-kiosk` and `sursum-device`, slot-shared `/var/lib/sursum`, pinned tool version. Written (`image/`, `just image`, rpi-image-gen v2.9.0 in a podman container; ADR 0013 amendment of 2026-11-17: SSH key only, Ethernet only, preferred resolution, black boot) first build (about 12 min through QEMU) and first boot on a Pi 5 checked (2026-11-17): black screen then logo, all services up, release 0.1.2 committed after its trial, read-only root, kiosk localhost only, firewall, 64M journal, device backup restored. `sursum.local` works (Chromium on Linux, Android without a VPN); it fails in a Flatpak Firefox (no mDNS in the sandbox) and with Tailscale's DNS on, noted in the operator guide. Open: image is Pi 5 only (a Pi 4 blinks 7 times: no kernel), diagnostic boot switch (`just image y`: firmware rainbow, kernel and systemd messages instead of black) ⚠ not yet built or booted. The data partition now grows to fill the card before its first mount (`sursum-grow-persistent`; checked on the Pi 5: 512M image partition grew to 26 GB on a 32 GB card, the second boot was a no-op; image 4 GB instead of 7.8)
 - [x] Server side of the screen guard (plan §11.3): `[screen_guard] restart_command = [...]`, `grace_s` (default 15 s; 60 s after startup) in `config.toml`; only a screen on this machine (loopback: the kiosk) counts; remotes warn while none is connected
 - [x] Screen guard on the device: `/etc/sursum/config.toml` sets `restart_command = ["touch", "/run/sursum/restart-kiosk"]`; `sursum-kiosk-restart.path` restarts the kiosk as root (no polkit or sudo in the image; the server stays unprivileged). The server reads the image's `/etc/sursum/config.toml` (`SURSUM_SYSTEM_CONFIG`) before the data directory's `config.toml` checked on the Pi (2026-11-17): renderer killed, the guard asked 15 s later and the kiosk restarted
 - [x] Server side of the systemd watchdog: `Type=notify` readiness and `WATCHDOG=1` pings only while the state actor answers (checked under systemd on a desktop); `deploy/systemd/sursum.service` is the unit the image installs
@@ -372,7 +420,7 @@ system and change together with one `.sursum-system` file.
 
 **Done when:** a changed kiosk unit reaches an imaged Pi from the remote without reflashing, data
 and pairing survive, and a deliberately broken system update boots back into the old slot by
-itself. (All three met on the pilot Pi 5, 2026-11-18; CI-built images remain.)
+itself. (All three met on the pilot Pi 5, 2026-11-18; CI has built the images since v0.2.0.)
 
 ## D1 — Desktop program (ADR 0020)
 
@@ -388,7 +436,7 @@ Work packages and the spike's findings: [plan-desktop-and-ipad.md](plan-desktop-
 - [x] MSVC target on a Windows runner, one `sursum.exe` (ADR 0020 amendment; the WebView2 SDK is BSD-3-Clause, its license is on `/licenses`, which also lists the desktop program's crates and links back to the remote): CI job `desktop-windows` with a non-blocking smoke test (the remote connects, read from `sursum.log`), artifact per commit (4.8 MB zipped), attached to releases; first run on GitHub 2026-11-18 (PR #1): built with MSVC on `windows-2025`, and the smoke test passed there, the remote in the WebView2 window connected to the server; first try on a real Windows (2026-11-19): "VCRUNTIME140_1.dll not found", because MSVC links the C runtime dynamically and the runner has the Visual C++ Redistributable; now linked statically (`.cargo/config.toml`, `+crt-static`) and CI fails if `sursum.exe` imports `vcruntime`/`msvcp`/`WebView2Loader` DLLs; with that it starts on a real Windows without errors (2026-11-19)
 - [x] Devcontainer (removed 2026-11-19) (`libgtk-4-dev libwebkitgtk-6.0-dev`, checked on trixie: GTK 4.18.6, WebKitGTK 2.54.0) and CI (Ubuntu 24.04: GTK 4.14.5, WebKitGTK 2.52.6) carry the development packages; `just lint` also runs clippy for the Windows window (`cargo-zigbuild clippy`); `just desktop`, `just desktop-smoke`; all CI jobs green on PR #1 (2026-11-18)
 - [x] Library-only view of the remote for a computer without a screen: `SessionInfo.installation` (`screen` | `library`), Pieśni · Ustawienia tabs (search, new song, editor without "Zapisz i pokaż"; export, merge, OpenSong import, backup, about without updates), no screen status or banners (e2e: `remote_library.rs`)
-- [x] Local owner access mode (`AccessMode::LocalOwner` replaces the `open_without_pin` flag): admin without a PIN, refused unless the server listens on loopback; `sursum-server --library` (hidden) for the browser tests
+- [x] Local owner access mode (`AccessMode::LocalOwner` replaces the `open_without_pin` flag; since S1 it is `AccessMode::Local`, and admin mode is gone, ADR 0024): no PIN, refused unless the server listens on loopback; `sursum-server --library` (hidden) for the browser tests
 - [x] Program icon (`crates/sursum-desktop/assets/sursum.svg`: a lyrics slide in the remote's colours): window icon on Windows, `.exe` icon and name through `winresource` with MSVC (built in CI; how it looks not yet seen), Linux menu entry and icon by the application id (`just desktop-install`)
 - [x] Smoke test for the Linux window (`scripts/desktop-smoke.sh`: empty data folder, waits for the remote's connection in `sursum.log`); passes on the Fedora 45 desktop and headless under `dbus-run-session -- xvfb-run -a` (checked in a Fedora container); runs in CI after the build (the runner needs `kernel.apparmor_restrict_unprivileged_userns=0`: WebKitGTK's bubblewrap sandbox aborts the program where unprivileged user namespaces are forbidden ⚠ check on an Ubuntu desktop)
 - [x] Operator guide: "Pieśni przygotowane w domu" (download, the SmartScreen warning, write, export, merge in the church, bringing the church's songs home first) — screenshots once the program has run on Windows
@@ -412,4 +460,5 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
 M6 optional HTTPS (device CA) + PWA + wake lock · an x86_64 mini-PC image (`mkosi` +
 `systemd-sysupdate`) ·
 M8 liturgical calendar/readings (licensing!) · M9 video backgrounds (HEVC on Pi 5) · M10 multiple
-screens · M11 internet sync. **MIDI: dropped** (ADR 0002).
+screens · M11 internet sync · compacting the ancestors of versions (ADR 0025: every set change
+adds one). **MIDI: dropped** (ADR 0002).

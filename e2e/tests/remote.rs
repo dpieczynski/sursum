@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Remote tests: operating the screen from the remote page, and the preview matching the screen.
-//! The remote targets Blink browsers (Android Chrome, desktop Chromium/Edge), so these run on
-//! Chromium. Ignored by default: run them with `just e2e`.
+//! The remote runs on Chromium, or on WebKitGTK with `SURSUM_E2E_REMOTE_BROWSER=webkitgtk`
+//! (ADR 0021). Ignored by default: run them with `just e2e`.
 
 use std::time::Duration;
 

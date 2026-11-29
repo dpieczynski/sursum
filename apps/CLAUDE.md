@@ -7,7 +7,7 @@ is our own axum app, not a Leptos SSR server). No Node, npm or TypeScript. Appli
 - `crates/sursum-protocol`: the shared serde types. Change them there; both the server and the
   apps pick them up. Data only (see root CLAUDE.md, rule 2).
 - `crates/sursum-slide`: the **only** place that draws slides (`Stage`, `SlideView`,
-  `LayeredStage`, `Masks`, `fit_deck`). The screen and the remote preview both use it, so the
+  `LayeredStage`, `SlidePreview`, `fit_deck`; `LayeredStage` and `SlidePreview` draw the masks). The screen and the remote preview both use it, so the
   preview matches the screen. Keep the fit algorithm pure (`fit_font_size` with a measuring
   closure) and the DOM measuring code small.
 - `crates/sursum-client`: WebSocket connection (reconnect with backoff, heartbeat, Hello/Welcome,

@@ -32,13 +32,13 @@ pairing form when that says `paired: false` (a network error leaves it waiting t
 
 The desktop program (ADR 0020) runs the server in the *local* access mode: it listens on loopback
 only (the server refuses to start otherwise), there is no PIN and no pairing, and every request is
-allowed. The development flag `--open-without-pin` (used by `just dev` and the tests) is the same
-mode on a device installation (with a screen). `/api/session` then says `"installation": "library"` (a device says `"screen"`; older
+allowed. `/api/session` then says `"installation": "library"` (a device says `"screen"`; older
 servers send nothing, which reads as `"screen"`), and the remote offers songs, the editor, sets
 for any church (a church chosen with `UseChurch` decides which sets are listed and whose new sets
 are; before one is chosen every set is listed), the library file and the backup download
 (restoring needs a service manager). The same mode is reachable as `sursum-server --library` for the
-browser tests.
+browser tests. The development flag `--open-without-pin` (used by `just dev` and the tests) uses
+the local access mode on a device installation (`"installation": "screen"`).
 
 Whole-device backups (ADR 0018): `GET /api/backup` streams a `.sursum-backup` file (ZIP:
 `manifest.json`, `sursum.db` without the PIN and paired devices, `assets/<id>`).
@@ -221,6 +221,9 @@ top. The remote reloads at once in both cases.
   Not in it (server only): DB rows, parser AST, the internal `Program`, any logic.
 - The crate depends only on `serde` so it compiles for `wasm32-unknown-unknown` without tokio or
   `getrandom`; CI builds it for both targets.
-- `insta` JSON snapshots of every message guard the wire format: after an update, a screen may
-  still run old code until it reloads, so field renames must be deliberate.
+- `insta` JSON snapshots of most messages, the snapshots and a sample of commands and REST DTOs
+  guard the wire format (`crates/sursum-protocol/tests/wire.rs`; not yet every `Command` and
+  `CmdOutcome` variant, and `RemoteState` without its `ServerMsg::Remote` envelope):
+  after an update, a screen may still run old code until it reloads, so field renames must be
+  deliberate.
 - The pseudo-code above is abridged; the Rust structs are authoritative.

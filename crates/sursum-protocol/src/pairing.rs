@@ -30,8 +30,8 @@ pub enum Installation {
     /// A device driving a screen (the Raspberry Pi next to the projector): the whole remote.
     #[default]
     Screen,
-    /// The desktop program at home (ADR 0020): songs, the editor and the library file; no
-    /// screen, no service, no pairing.
+    /// The desktop program at home (ADR 0020): songs, the editor, sets for any church and the
+    /// library file; no screen, no service, no pairing.
     Library,
 }
 

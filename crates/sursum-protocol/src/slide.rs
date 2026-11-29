@@ -15,7 +15,7 @@ pub struct Deck {
     /// Slides sharing a fit group share one font size.
     pub fit_group: String,
     pub item_id: ItemId,
-    /// Title shown in the remote (never on the screen unless a theme asks for it).
+    /// Title shown in the remote (never on the screen).
     pub title: String,
     pub slides: Vec<Slide>,
 }

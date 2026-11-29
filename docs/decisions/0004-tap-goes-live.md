@@ -10,8 +10,8 @@ Tapping a slide, section chip or set item shows it on screen immediately (like O
 tap is fixed by another tap.
 
 ## Consequences
-The program model keeps an unused `cue` field so a per-device "preview first" mode can be added
-later without protocol changes. Destructive operations (deleting items) still require hold to
+A per-device "preview first" mode can be added later if needed (the planned unused `cue` field
+was never added to `Program` or the protocol). Destructive operations (deleting items) still require hold to
 confirm plus undo; black is always one tap.
 
 ## Amendment (2026-11-17): showing lifts black; a gap between items

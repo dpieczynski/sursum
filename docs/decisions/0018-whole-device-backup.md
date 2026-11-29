@@ -1,6 +1,7 @@
 # 0018 — Whole-device backup and restore from the remote
 
-Status: Accepted (2026-11-17)
+Status: Accepted (2026-11-17). Admin mode for the restore and the picture clean-up is superseded
+by ADR 0024 (2026-11-19); since ADR 0025 the `.sursum` file also carries sets and their pictures.
 
 ## Context
 The `.sursum` library file carries only songs, and it is *merged*: it can never bring a

@@ -1,7 +1,9 @@
 # 0020 — Desktop program: the same server in a window of its own
 
 Status: Accepted (2026-11-18). Points marked ⚠ wait for the first run on Windows. ADR 0023
-(2026-11-19) settles two open points: no projector mode on a parish PC and no macOS build.
+(2026-11-19) settles two open points: no projector mode on a parish PC and no macOS build; it
+also drops the iPad note of the amendment below, and the repository is public since 2026-11-19
+(ADR 0011 amendment). The device's kiosk is WPE WebKit, not Blink, since ADR 0027 (2026-11-25).
 
 ## Context
 The device in the church is offline, so nobody can add or correct songs from home. The pieces

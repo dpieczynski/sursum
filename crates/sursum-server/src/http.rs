@@ -841,7 +841,6 @@ fn html_response(body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
-/// Rejects clients outside loopback and private networks (unless configured otherwise).
 /// The header the remote sends with file uploads. Pages on other sites cannot add a custom header
 /// without a CORS preflight, which this server never grants, so they cannot post files here even
 /// while no PIN is set (raw bodies would otherwise pass as "simple" cross-site requests).
@@ -882,6 +881,7 @@ fn host_allowed(host: &str, allowed: &[String]) -> bool {
         || allowed.iter().any(|allowed| allowed.eq_ignore_ascii_case(&name))
 }
 
+/// Rejects clients outside loopback and private networks (unless configured otherwise).
 async fn local_network_only(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,

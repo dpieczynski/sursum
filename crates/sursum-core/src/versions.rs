@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Versions of a document (a song; later a set and a church) and how the versions two devices
+//! Versions of a document (a song, a set or a church) and how the versions two devices
 //! know are merged (ADR 0025).
 //!
 //! A document keeps one id for good; every save adds a [`Version`] that names every version it

@@ -1,6 +1,7 @@
 # 0017 — The remote: three views around a fixed live area
 
-Status: Accepted (2026-11-17)
+Status: Accepted (2026-11-17). The admin locks are superseded by ADR 0024 (2026-11-19): a paired
+remote may do everything.
 
 ## Context
 The first remote put everything on one screen: running the service, searching, editing the
