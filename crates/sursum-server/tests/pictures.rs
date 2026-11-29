@@ -54,7 +54,9 @@ async fn upload(server: &RunningServer, data_dir: &std::path::Path, text: &str) 
     let (_, body) = response.split_once("\r\n\r\n").unwrap();
     let id: AssetId = serde_json::from_str(body).unwrap_or_else(|_| panic!("{response}"));
     let (path, _) = sursum_server::assets::locate(data_dir, id.as_str()).unwrap();
-    let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let an_hour_ago = std::time::SystemTime::now()
+        .checked_sub(std::time::Duration::from_secs(3600))
+        .unwrap_or(std::time::UNIX_EPOCH);
     std::fs::File::options().write(true).open(path).unwrap().set_modified(an_hour_ago).unwrap();
     id
 }

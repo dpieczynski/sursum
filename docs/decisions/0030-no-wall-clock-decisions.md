@@ -24,9 +24,11 @@ date may still be recorded and shown; a wrong one only reads wrong.
   place) count as older than every new backup; nothing is migrated (no users yet).
 - Temporary files of interrupted backups and picture uploads are removed when the server starts,
   before it writes anything, whatever their date.
-- A picture upload (also a picture in a merged library file) is "fresh" (kept by the clean-up
-  although nothing uses it yet, ADR 0018) for 10 minutes after this server received it, by the
-  monotonic clock; it is recorded before its file appears, and a restart forgets it.
+- A picture upload (also a picture in a merged library file, and every picture of a device
+  backup staged for restoring, which its database only uses after the restart) is "fresh" (kept
+  by the clean-up although nothing uses it yet, ADR 0018) for 10 minutes after this server
+  received it, by the monotonic clock; it is recorded before its file appears, and a restart
+  forgets it.
 - Paired devices are listed in the order they were paired (row order), not by their pairing date.
 - Already so: sets are listed in the order the device came to know them (row order), versions by
   ancestry (ADR 0025), the restart policy by boot id (ADR 0003), PIN lockouts, WebSocket

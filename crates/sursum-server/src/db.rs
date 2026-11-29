@@ -595,11 +595,15 @@ fn file_backup(dir: &Path, part: &Path, label: &str) -> anyhow::Result<PathBuf> 
 /// Ending of a backup still being written.
 const PART_SUFFIX: &str = ".part";
 
-/// Keeps the newest [`BACKUPS_KEPT`] backups.
+/// Keeps the newest [`BACKUPS_KEPT`] backups. Another writer (an import from the command line)
+/// may be pruning the same old file at the same moment; that it is gone already is fine.
 fn prune_backups(dir: &Path) -> anyhow::Result<()> {
     let files = backups(dir)?;
     for old in files.iter().take(files.len().saturating_sub(BACKUPS_KEPT)) {
-        std::fs::remove_file(old)?;
+        match std::fs::remove_file(old) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -748,8 +752,8 @@ mod tests {
             let stale = database.backup(dir.path(), "old").unwrap();
             // As an earlier build named it, with the clock then years ahead of now.
             std::fs::rename(&stale, backup_dir.join("sursum-002000000000-startup.db")).unwrap();
-            database.save_song(&song("najnowsza"), Base::Current).unwrap();
             for index in 0..BACKUPS_KEPT {
+                database.save_song(&song(&format!("wersja {index:02}")), Base::Current).unwrap();
                 database.backup(dir.path(), &format!("t{index:02}")).unwrap();
             }
         }
@@ -761,7 +765,22 @@ mod tests {
         std::fs::write(dir.path().join(DATABASE_FILE), vec![0x5a; 8192]).unwrap();
         let _ = std::fs::remove_file(dir.path().join("sursum.db-wal"));
         let database = Database::open(dir.path()).unwrap();
-        assert_eq!(database.load_songs().unwrap()[0].verses[0].blocks[0].lines[0].text, "najnowsza");
+        let restored = &database.load_songs().unwrap()[0].verses[0].blocks[0].lines[0].text;
+        assert_eq!(*restored, format!("wersja {:02}", BACKUPS_KEPT - 1), "from the newest backup");
+    }
+
+    #[test]
+    fn backups_are_ordered_by_number_whatever_its_width() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["sursum-1000000-b.db", "sursum-999999-a.db", "sursum-000002-c.db", "stray.db"] {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        let names: Vec<String> = backups(dir.path())
+            .unwrap()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["stray.db", "sursum-000002-c.db", "sursum-999999-a.db", "sursum-1000000-b.db"]);
     }
 
     #[test]

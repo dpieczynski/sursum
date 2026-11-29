@@ -569,10 +569,11 @@ async fn restore_backup(State(app): State<App>, body: axum::body::Body) -> Respo
             return refuse(RestoreRefusal::Failed);
         }
     }
+    let uploads = app.uploads.clone();
     let staged = tokio::task::spawn_blocking(move || {
         std::io::Seek::rewind(upload.file())
             .map_err(|error| crate::device_backup::RestoreError::Failed(error.into()))?;
-        crate::device_backup::stage(&data_dir, upload.file())
+        crate::device_backup::stage(&data_dir, upload.file(), &uploads)
     })
     .await;
     match staged {
