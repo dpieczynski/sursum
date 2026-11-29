@@ -292,7 +292,7 @@ impl Database {
         let copied = self.connection.execute_batch(&format!(
             "BEGIN;
              INSERT INTO main.devices (id, name, token_hash, created_at, revoked_at)
-                 SELECT id, name, token_hash, created_at, revoked_at FROM live.devices;
+                 SELECT id, name, token_hash, created_at, revoked_at FROM live.devices ORDER BY rowid;
              INSERT INTO main.settings (key, json) SELECT key, json FROM live.settings WHERE key = '{}';
              COMMIT;",
             crate::auth::PIN_SETTING
@@ -365,10 +365,12 @@ impl Database {
         Ok(())
     }
 
-    /// Paired devices that are not revoked: `(id, name, token_hash, paired_at)`, oldest first.
+    /// Paired devices that are not revoked: `(id, name, token_hash, paired_at)`, in the order they
+    /// were paired. That order is the row order, not `paired_at`: the clock may have gone back
+    /// between two pairings (ADR 0030).
     pub fn devices(&self) -> anyhow::Result<Vec<(String, String, String, String)>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, token_hash, created_at FROM devices WHERE revoked_at IS NULL ORDER BY created_at, id",
+            "SELECT id, name, token_hash, created_at FROM devices WHERE revoked_at IS NULL ORDER BY rowid",
         )?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -510,7 +512,8 @@ fn contents(connection: &Connection) -> anyhow::Result<Contents> {
     })
 }
 
-/// Backups sorted oldest first (names start with a zero-padded timestamp).
+/// Backups sorted oldest first, by the sequence number in their names (never by a date: the
+/// device has no reliable clock, ADR 0030).
 fn backups(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect(),
@@ -518,8 +521,19 @@ fn backups(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
         Err(error) => return Err(error.into()),
     };
     files.retain(|path| path.extension().is_some_and(|extension| extension == "db"));
-    files.sort();
+    files.sort_by_cached_key(|path| (backup_sequence(path), path.clone()));
     Ok(files)
+}
+
+/// The sequence number of a backup named `sursum-{sequence}-{label}.db`; 0 (the oldest) for a
+/// name without one.
+fn backup_sequence(path: &Path) -> u64 {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("sursum-"))
+        .and_then(|rest| rest.split('-').next())
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The integrity check found damage.
@@ -541,47 +555,67 @@ pub(crate) fn is_damage(error: &anyhow::Error) -> bool {
 }
 
 /// Writes a consistent copy of the database behind `connection` into `data_dir/backups` and keeps
-/// the newest [`BACKUPS_KEPT`]. The copy is written under a temporary name and renamed when
-/// complete, so a power cut never leaves a half backup that looks like the newest one.
+/// the newest [`BACKUPS_KEPT`]. The copy is written under a temporary name and filed under its
+/// final name when complete, so a power cut never leaves a half backup that looks like the newest
+/// one.
 fn write_backup(connection: &Connection, data_dir: &Path, label: &str) -> anyhow::Result<PathBuf> {
     let dir = data_dir.join(BACKUP_DIR);
     std::fs::create_dir_all(&dir)?;
-    let seconds =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let target = dir.join(format!("sursum-{seconds:012}-{label}.db"));
     let part = dir.join(format!(".{}{PART_SUFFIX}", uuid::Uuid::new_v4()));
     let written = connection
         .execute("VACUUM INTO ?1", [part.to_string_lossy()])
         .map_err(anyhow::Error::from)
-        .and_then(|_| Ok(std::fs::rename(&part, &target)?));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    written?;
+        .and_then(|_| Ok(crate::durable::sync_file(&part)?))
+        .and_then(|()| file_backup(&dir, &part, label));
+    let _ = std::fs::remove_file(&part);
+    let target = written?;
     crate::durable::sync_dir(&dir)?;
     prune_backups(&dir)?;
     Ok(target)
 }
 
+/// Files a finished copy as `sursum-{sequence}-{label}.db`, the sequence one above the newest
+/// backup's. A hard link never replaces an existing file, so of two backups with the same label
+/// finished at once (the server and an import from the command line) the later one takes the next
+/// number; two with different labels may share one, are both kept and are ordered by name. The
+/// caller removes `part`.
+fn file_backup(dir: &Path, part: &Path, label: &str) -> anyhow::Result<PathBuf> {
+    for _ in 0..100 {
+        let next = backups(dir)?.last().map_or(1, |newest| backup_sequence(newest).saturating_add(1));
+        let target = dir.join(format!("sursum-{next:06}-{label}.db"));
+        match std::fs::hard_link(part, &target) {
+            Ok(()) => return Ok(target),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    anyhow::bail!("could not find a free backup name in {}", dir.display())
+}
+
 /// Ending of a backup still being written.
 const PART_SUFFIX: &str = ".part";
 
-/// Keeps the newest [`BACKUPS_KEPT`] backups, and removes what an interrupted backup left (only
-/// old leftovers: another backup may be writing its own right now).
+/// Keeps the newest [`BACKUPS_KEPT`] backups.
 fn prune_backups(dir: &Path) -> anyhow::Result<()> {
     let files = backups(dir)?;
     for old in files.iter().take(files.len().saturating_sub(BACKUPS_KEPT)) {
         std::fs::remove_file(old)?;
     }
-    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    for entry in std::fs::read_dir(dir)?.flatten() {
-        let leftover = entry.file_name().to_string_lossy().ends_with(PART_SUFFIX)
-            && entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|modified| modified < hour_ago);
-        if leftover {
+    Ok(())
+}
+
+/// Removes what backups interrupted by a crash or a power cut left in `data_dir/backups`. Called
+/// when the server starts, before it writes a backup of its own: a backup is written in one go,
+/// so a temporary file at that moment belongs to a process that is gone (or, in the unlikely case
+/// of an import from the command line finishing just then, makes that one backup fail). The age
+/// of the file decides nothing: the clock may be behind (ADR 0030).
+pub fn remove_backup_leftovers(data_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(BACKUP_DIR)) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(PART_SUFFIX) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    Ok(())
 }
 
 /// Moves the damaged database (with its WAL files) aside and puts a copy of `backup` in place,
@@ -697,6 +731,70 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         assert!(names.iter().all(|name| !name.ends_with(PART_SUFFIX)), "{names:?}");
+        assert_eq!(names.len(), 3, "none replaces another: {names:?}");
+    }
+
+    /// The device has no reliable clock (ADR 0030): after a power cut it may be far behind the
+    /// time an earlier backup was written. A backup named by that earlier, later-looking time
+    /// must still count as older than everything written since: pruning keeps the newest, and a
+    /// damaged database comes back from the newest.
+    #[test]
+    fn backups_keep_the_newest_and_restore_the_newest_after_the_clock_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup_dir = dir.path().join(BACKUP_DIR);
+        {
+            let mut database = Database::open(dir.path()).unwrap();
+            database.save_song(&song("sprzed awarii"), Base::Current).unwrap();
+            let stale = database.backup(dir.path(), "old").unwrap();
+            // As an earlier build named it, with the clock then years ahead of now.
+            std::fs::rename(&stale, backup_dir.join("sursum-002000000000-startup.db")).unwrap();
+            database.save_song(&song("najnowsza"), Base::Current).unwrap();
+            for index in 0..BACKUPS_KEPT {
+                database.backup(dir.path(), &format!("t{index:02}")).unwrap();
+            }
+        }
+        let kept = backups(&backup_dir).unwrap();
+        assert_eq!(kept.len(), BACKUPS_KEPT);
+        assert!(!backup_dir.join("sursum-002000000000-startup.db").exists(), "the stale one went first");
+        assert!(kept.last().unwrap().to_string_lossy().ends_with(&format!("-t{:02}.db", BACKUPS_KEPT - 1)));
+
+        std::fs::write(dir.path().join(DATABASE_FILE), vec![0x5a; 8192]).unwrap();
+        let _ = std::fs::remove_file(dir.path().join("sursum.db-wal"));
+        let database = Database::open(dir.path()).unwrap();
+        assert_eq!(database.load_songs().unwrap()[0].verses[0].blocks[0].lines[0].text, "najnowsza");
+    }
+
+    #[test]
+    fn devices_are_listed_in_the_order_they_were_paired_whatever_the_clock_said() {
+        let database = Database::in_memory().unwrap();
+        database.add_device("b-first", "Tablet", "hash-1").unwrap();
+        database.add_device("a-second", "Laptop", "hash-2").unwrap();
+        // The clock went back between the two pairings.
+        database
+            .connection
+            .execute("UPDATE devices SET created_at = '2030-01-01 10:00:00' WHERE id = 'b-first'", [])
+            .unwrap();
+        database
+            .connection
+            .execute("UPDATE devices SET created_at = '2024-01-01 10:00:00' WHERE id = 'a-second'", [])
+            .unwrap();
+        let order: Vec<String> = database.devices().unwrap().into_iter().map(|(id, ..)| id).collect();
+        assert_eq!(order, ["b-first", "a-second"]);
+    }
+
+    #[test]
+    fn leftovers_of_interrupted_backups_go_whatever_their_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(dir.path()).unwrap();
+        let kept = database.backup(dir.path(), "startup").unwrap();
+        let leftover = dir.path().join(BACKUP_DIR).join(format!(".interrupted{PART_SUFFIX}"));
+        std::fs::write(&leftover, b"half a copy").unwrap();
+        // Written "in the future" by a clock that was ahead then.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&leftover).unwrap().set_modified(later).unwrap();
+        remove_backup_leftovers(dir.path());
+        assert!(!leftover.exists());
+        assert!(kept.exists());
     }
 
     #[test]

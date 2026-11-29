@@ -34,6 +34,9 @@ pub struct Config {
     /// The protocol version the WebSocket sessions speak: always `PROTOCOL_VERSION`, except in
     /// browser tests (`e2e-hooks` feature) that play a server from another release.
     pub protocol_version: u16,
+    /// How long the picture clean-up keeps an upload that nothing uses yet (the remote adds it to
+    /// the set right after uploading): [`crate::assets::FRESH_UPLOAD`]; tests shorten it.
+    pub fresh_upload: std::time::Duration,
     /// How the server switches the display on and off (ADR 0012).
     pub display_power: DisplayPowerConfig,
     /// What to do when the screen stays disconnected (restart the kiosk); off when `None`.
@@ -78,6 +81,7 @@ impl Config {
             installation: sursum_protocol::Installation::Screen,
             wasm_delay_ms: 0,
             protocol_version: sursum_protocol::PROTOCOL_VERSION,
+            fresh_upload: crate::assets::FRESH_UPLOAD,
             display_power: DisplayPowerConfig::None,
             screen_guard: None,
             update_key: crate::signing::trusted_key(),

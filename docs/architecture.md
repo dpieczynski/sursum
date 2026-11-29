@@ -147,9 +147,9 @@ SQLite in WAL mode with `synchronous=FULL`, `foreign_keys=ON`; schema migrations
 scripts applied in order and tracked with `PRAGMA user_version` (`sursum-server/src/db.rs`;
 numbering starts above 100, and databases of earlier builds are refused, never converted:
 ADR 0025); backups at every start and before imports, merges and restores with `VACUUM INTO`
-into `backups/` (14 kept), and a separate copy taken when a system update is staged
-(`system-update/`, outside that rotation, ADR 0022); `quick_check` at startup with automatic
-restore of the last good backup.
+into `backups/` (14 kept, numbered rather than dated: ADR 0030), and a separate copy taken when a
+system update is staged (`system-update/`, outside that rotation, ADR 0022); `quick_check` at
+startup with automatic restore of the last good backup.
 
 Songs are versioned documents (ADR 0025, `sursum-core::versions`, `db/songs.rs`): one
 `versions` table holds every saved version with its ancestors, and the heads decide what is

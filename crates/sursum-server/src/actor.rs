@@ -140,10 +140,15 @@ impl StateHandle {
         export.await.ok().flatten()
     }
 
-    /// Removes pictures nothing uses any more (or, with `dry_run`, counts them).
-    pub async fn clean_up_pictures(&self, dry_run: bool) -> Option<sursum_protocol::PictureCleanup> {
+    /// Removes pictures nothing uses any more (or, with `dry_run`, counts them), except the
+    /// fresh `uploads` that may be on their way into a set.
+    pub async fn clean_up_pictures(
+        &self,
+        dry_run: bool,
+        uploads: crate::assets::RecentUploads,
+    ) -> Option<sursum_protocol::PictureCleanup> {
         let (reply, cleanup) = oneshot::channel();
-        self.requests.send(Request::CleanUpPictures { dry_run, reply }).await.ok()?;
+        self.requests.send(Request::CleanUpPictures { dry_run, uploads, reply }).await.ok()?;
         cleanup.await.ok().flatten()
     }
 
@@ -248,6 +253,7 @@ enum Request {
     },
     CleanUpPictures {
         dry_run: bool,
+        uploads: crate::assets::RecentUploads,
         reply: oneshot::Sender<Option<sursum_protocol::PictureCleanup>>,
     },
     SetPin {
@@ -336,15 +342,13 @@ pub fn spawn(config: &Config, database: Database, platform: &dyn Platform) -> an
                         }
                         let _ = reply.send(export.ok());
                     }
-                    Request::CleanUpPictures { dry_run, reply } => {
+                    Request::CleanUpPictures { dry_run, uploads, reply } => {
                         // Without the full list of what is in use, nothing is removed.
                         let cleanup = state.pictures_in_use().and_then(|in_use| {
-                            Ok(crate::assets::remove_unused(
-                                &state.data_dir,
-                                &in_use,
-                                crate::assets::FRESH_UPLOAD,
-                                dry_run,
-                            )?)
+                            let keep = |id: &sursum_protocol::AssetId| {
+                                in_use.contains(id) || uploads.is_fresh(id, std::time::Instant::now())
+                            };
+                            Ok(crate::assets::remove_unused(&state.data_dir, keep, dry_run)?)
                         });
                         if let Err(error) = &cleanup {
                             tracing::error!(?error, "could not clean up pictures");

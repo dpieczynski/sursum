@@ -8,6 +8,8 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use sursum_protocol::AssetId;
@@ -19,8 +21,6 @@ pub const MAX_ASSET_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 const FOLDER: &str = "assets";
-/// An upload's temporary file older than this was left behind by a crash.
-const STALE_PART: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Why an upload was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -87,16 +87,31 @@ impl Kind {
 /// uploads of the same picture at once must not truncate each other's file), synced, renamed, and
 /// the folder is synced, so a power cut never leaves half a file under a valid id.
 pub fn store(data_dir: &Path, bytes: &[u8]) -> Result<AssetId, AssetError> {
-    store_within(data_dir, bytes, MAX_TOTAL_BYTES)
+    store_within(data_dir, bytes, MAX_TOTAL_BYTES, None)
 }
 
-fn store_within(data_dir: &Path, bytes: &[u8], quota: u64) -> Result<AssetId, AssetError> {
+/// Stores a picture a remote sent, like [`store`], and counts it as a fresh upload before its file
+/// appears, so a clean-up running at the same moment never takes it (also when it was stored
+/// already: it is on its way into a set again).
+pub fn receive(data_dir: &Path, bytes: &[u8], uploads: &RecentUploads) -> Result<AssetId, AssetError> {
+    store_within(data_dir, bytes, MAX_TOTAL_BYTES, Some(uploads))
+}
+
+fn store_within(
+    data_dir: &Path,
+    bytes: &[u8],
+    quota: u64,
+    uploads: Option<&RecentUploads>,
+) -> Result<AssetId, AssetError> {
     if bytes.len() > MAX_ASSET_BYTES {
         return Err(AssetError::TooLarge);
     }
     let kind = Kind::sniff(bytes).ok_or(AssetError::UnsupportedType)?;
     let hash: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
     let id = AssetId(format!("{hash}.{}", kind.extension()));
+    if let Some(uploads) = uploads {
+        uploads.record(id.clone(), Instant::now());
+    }
     let folder = data_dir.join(FOLDER);
     let path = folder.join(id.as_str());
     if path.exists() {
@@ -122,26 +137,26 @@ fn store_within(data_dir: &Path, bytes: &[u8], quota: u64) -> Result<AssetId, As
     Ok(id)
 }
 
-/// Bytes taken by stored pictures. Temporary files of uploads interrupted by a crash or a
-/// power cut (older than [`STALE_PART`]) are removed on the way, so they never eat the quota.
+/// Bytes taken by stored pictures and uploads in progress.
 fn used_bytes(folder: &Path) -> std::io::Result<u64> {
     let mut total = 0;
     for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        let metadata = entry.metadata()?;
-        let stale = entry.file_name().to_string_lossy().ends_with(".part")
-            && metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.elapsed().ok())
-                .is_some_and(|age| age > STALE_PART);
-        if stale {
-            let _ = std::fs::remove_file(entry.path());
-        } else {
-            total += metadata.len();
-        }
+        total += entry?.metadata()?.len();
     }
     Ok(total)
+}
+
+/// Removes the temporary files of uploads interrupted by a crash or a power cut, so they never eat
+/// the quota. Called when the server starts, before it stores anything: a picture is written in
+/// one go, so a temporary file at that moment belongs to a process that is gone. The age of the
+/// file decides nothing: the clock may be behind (ADR 0030).
+pub fn remove_leftovers(data_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(FOLDER)) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".part") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The file and content type of a stored picture; `None` for ids that are not well-formed (so a
@@ -174,26 +189,52 @@ pub fn list(data_dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
 
 /// Uploads younger than this are never removed as unused: the remote adds a picture to the set
 /// right after uploading it, and a clean-up in between must not take it away.
-pub const FRESH_UPLOAD: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+pub const FRESH_UPLOAD: Duration = Duration::from_secs(10 * 60);
 
-/// Removes stored pictures that are not in `in_use` and older than `keep_newer_than` (or, with
-/// `dry_run`, only counts them). Pictures are only ever removed on request (ADR 0018).
+/// The pictures this server received lately, by the monotonic clock: the file's date cannot tell
+/// (the device has no reliable clock, ADR 0030; a clock that went back would keep every older
+/// picture "fresh" until it caught up). A restart forgets them, and nothing is on its way into a
+/// set across a restart.
+#[derive(Debug, Clone)]
+pub struct RecentUploads {
+    fresh_for: Duration,
+    received: Arc<Mutex<Vec<(AssetId, Instant)>>>,
+}
+
+impl RecentUploads {
+    /// Uploads count as fresh for `fresh_for` ([`FRESH_UPLOAD`] outside tests).
+    pub fn new(fresh_for: Duration) -> Self {
+        RecentUploads { fresh_for, received: Arc::default() }
+    }
+
+    /// Notes a picture received at `now`. Called before its file appears in the folder.
+    pub fn record(&self, id: AssetId, now: Instant) {
+        let mut received = self.received.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        received.retain(|(_, at)| now.saturating_duration_since(*at) < self.fresh_for);
+        received.push((id, now));
+    }
+
+    /// True if the picture was received less than `fresh_for` before `now`.
+    pub fn is_fresh(&self, id: &AssetId, now: Instant) -> bool {
+        let received = self.received.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        received.iter().any(|(fresh, at)| fresh == id && now.saturating_duration_since(*at) < self.fresh_for)
+    }
+}
+
+/// Removes stored pictures `keep` does not want kept (or, with `dry_run`, only counts them).
+/// Pictures are only ever removed on request (ADR 0018). `keep` is asked after the folder was
+/// listed, so an upload recorded as fresh before its file appeared is never missed.
 pub fn remove_unused(
     data_dir: &Path,
-    in_use: &std::collections::HashSet<AssetId>,
-    keep_newer_than: std::time::Duration,
+    keep: impl Fn(&AssetId) -> bool,
     dry_run: bool,
 ) -> std::io::Result<sursum_protocol::PictureCleanup> {
     let mut cleanup = sursum_protocol::PictureCleanup { pictures: 0, bytes: 0 };
     for (id, path) in list(data_dir)? {
-        if in_use.contains(&AssetId::from(id.as_str())) {
+        if keep(&AssetId::from(id.as_str())) {
             continue;
         }
         let metadata = std::fs::metadata(&path)?;
-        let age = metadata.modified().ok().and_then(|time| time.elapsed().ok());
-        if age.is_none_or(|age| age < keep_newer_than) {
-            continue;
-        }
         if !dry_run {
             std::fs::remove_file(&path)?;
         }
@@ -233,27 +274,54 @@ mod tests {
         assert!(locate(dir.path(), "../sursum.db").is_none());
         assert!(locate(dir.path(), &format!("{}.png", "a".repeat(64))).is_none(), "not stored");
         assert!(locate(dir.path(), &format!("{}.exe", "a".repeat(64))).is_none());
-        assert_eq!(store_within(dir.path(), b"\x89PNG\r\n\x1a\nanother", 10), Err(AssetError::Full));
+        assert_eq!(store_within(dir.path(), b"\x89PNG\r\n\x1a\nanother", 10, None), Err(AssetError::Full));
         let webp = b"RIFF\x10\x00\x00\x00WEBPVP8 ";
         assert!(store(dir.path(), webp).unwrap().as_str().ends_with(".webp"));
         assert!(store(dir.path(), &[0xff, 0xd8, 0xff, 0xe0]).unwrap().as_str().ends_with(".jpg"));
     }
 
     #[test]
-    fn only_unused_pictures_that_are_not_fresh_uploads_are_removed() {
+    fn only_unused_pictures_are_removed() {
         let dir = tempfile::tempdir().unwrap();
         let used = store(dir.path(), PNG).unwrap();
         let unused = store(dir.path(), b"\x89PNG\r\n\x1a\nleft behind").unwrap();
-        let in_use = std::collections::HashSet::from([used.clone()]);
-        let fresh = remove_unused(dir.path(), &in_use, FRESH_UPLOAD, false).unwrap();
-        assert_eq!(fresh.pictures, 0, "a fresh upload may be about to join a set");
-
-        let counted = remove_unused(dir.path(), &in_use, std::time::Duration::ZERO, true).unwrap();
+        let keep = |id: &AssetId| *id == used;
+        let counted = remove_unused(dir.path(), keep, true).unwrap();
         assert_eq!(counted, sursum_protocol::PictureCleanup { pictures: 1, bytes: 19 });
         assert!(exists(dir.path(), &unused), "a dry run removes nothing");
-        let removed = remove_unused(dir.path(), &in_use, std::time::Duration::ZERO, false).unwrap();
+        let removed = remove_unused(dir.path(), keep, false).unwrap();
         assert_eq!(removed, counted);
         assert!(!exists(dir.path(), &unused));
         assert!(exists(dir.path(), &used));
+    }
+
+    /// Freshness is measured by the monotonic clock from the moment of the upload, whatever the
+    /// file's date says (ADR 0030).
+    #[test]
+    fn uploads_are_fresh_for_a_while_by_the_monotonic_clock() {
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
+        let start = Instant::now();
+        let dir = tempfile::tempdir().unwrap();
+        let id = receive(dir.path(), PNG, &uploads).unwrap();
+        assert!(uploads.is_fresh(&id, Instant::now()));
+        assert!(uploads.is_fresh(&id, start + FRESH_UPLOAD - Duration::from_secs(1)));
+        assert!(!uploads.is_fresh(&id, Instant::now() + FRESH_UPLOAD));
+        // Uploaded again later: fresh again.
+        uploads.record(id.clone(), start + FRESH_UPLOAD * 2);
+        assert!(uploads.is_fresh(&id, start + FRESH_UPLOAD * 2));
+        assert_eq!(uploads.received.lock().unwrap().len(), 1, "the old record is dropped");
+    }
+
+    #[test]
+    fn leftovers_of_interrupted_uploads_go_whatever_their_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = store(dir.path(), PNG).unwrap();
+        let leftover = dir.path().join(FOLDER).join(".interrupted.part");
+        std::fs::write(&leftover, b"half a picture").unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&leftover).unwrap().set_modified(later).unwrap();
+        remove_leftovers(dir.path());
+        assert!(!leftover.exists());
+        assert!(exists(dir.path(), &kept));
     }
 }

@@ -50,6 +50,7 @@ struct App {
     protocol_version: u16,
     maintenance: Maintenance,
     installation: sursum_protocol::Installation,
+    uploads: crate::assets::RecentUploads,
 }
 
 /// `GET /healthz/trial`: whether a system on trial works (ADR 0019): the state actor answers
@@ -104,6 +105,7 @@ pub fn router(
         protocol_version: config.protocol_version,
         maintenance,
         installation: config.installation,
+        uploads: crate::assets::RecentUploads::new(config.fresh_upload),
     };
     // Everything that controls the screen or changes data needs a paired device (once a PIN is
     // set); a paired device may do all of it (ADR 0024).
@@ -350,7 +352,8 @@ async fn update_status(State(app): State<App>) -> Response {
 /// `POST /api/assets`: stores an uploaded picture and returns its id (JSON string).
 async fn upload_asset(State(app): State<App>, body: axum::body::Bytes) -> Response {
     let data_dir = app.data_dir.clone();
-    match tokio::task::spawn_blocking(move || crate::assets::store(&data_dir, &body)).await {
+    let uploads = app.uploads.clone();
+    match tokio::task::spawn_blocking(move || crate::assets::receive(&data_dir, &body, &uploads)).await {
         Ok(Ok(id)) => axum::Json(id).into_response(),
         Ok(Err(error @ crate::assets::AssetError::UnsupportedType)) => {
             (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string()).into_response()
@@ -435,7 +438,7 @@ async fn clean_up_pictures(
     State(app): State<App>,
     axum::Json(request): axum::Json<sursum_protocol::PictureCleanupRequest>,
 ) -> Response {
-    match app.state.clean_up_pictures(request.dry_run).await {
+    match app.state.clean_up_pictures(request.dry_run, app.uploads.clone()).await {
         Some(cleanup) => axum::Json(cleanup).into_response(),
         None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -679,6 +682,7 @@ async fn merge_library(
         Err(UploadError::Storage(_)) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
     let dry_run = query.dry_run;
+    let uploads = app.uploads.clone();
     // Read the documents; store the pictures first (unless trying), so sets never point at a
     // picture that is not there yet.
     let read = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
@@ -688,7 +692,7 @@ async fn merge_library(
             crate::library::missing_pictures(&incoming, &data_dir)
         } else {
             std::io::Seek::rewind(upload.file())?;
-            crate::library::store_pictures(&mut *upload.file(), &data_dir)?
+            crate::library::store_pictures(&mut *upload.file(), &data_dir, &uploads)?
         };
         Ok((incoming, pictures))
     })

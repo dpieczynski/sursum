@@ -79,6 +79,9 @@ pub async fn start(config: Config, platform: &dyn Platform) -> anyhow::Result<Ru
         "running without a PIN needs a loopback address, not {}",
         config.listen
     );
+    // Before anything is written: temporary files left by a crash or a power cut.
+    db::remove_backup_leftovers(&config.data_dir);
+    assets::remove_leftovers(&config.data_dir);
     match device_backup::apply_staged(&config.data_dir) {
         Ok(true) => tracing::info!("restored a device backup"),
         Ok(false) => {}
