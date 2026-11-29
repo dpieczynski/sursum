@@ -1,0 +1,133 @@
+---
+source: crates/sursum-protocol/tests/wire.rs
+expression: "(draft, preview, outcomes)"
+---
+[
+  {
+    "song_id": "song-1",
+    "base_version": "abababababababababababababababababababababababababababababababab",
+    "title": "Kiedy ranne wstają zorze",
+    "number": "12",
+    "presentation": "V1 V2",
+    "lyrics": "[V1]\n Kiedy ranne wstają zorze,\n---\n Tobie ziemia, Tobie morze"
+  },
+  {
+    "deck": {
+      "deck_id": "0123456789abcdef",
+      "fit_group": "0123456789abcdef",
+      "item_id": "item-1",
+      "title": "Kiedy ranne wstają zorze",
+      "slides": [
+        {
+          "key": "v1#0@0",
+          "part": {
+            "kind": "section",
+            "section": {
+              "kind": "verse",
+              "number": 1,
+              "suffix": null,
+              "label": null
+            },
+            "piece": 0
+          },
+          "body": {
+            "kind": "lyrics",
+            "lines": [
+              "Kiedy ranne wstają zorze,"
+            ]
+          }
+        },
+        {
+          "key": "o1#1@0",
+          "part": {
+            "kind": "section",
+            "section": {
+              "kind": "other",
+              "number": 1,
+              "suffix": null,
+              "label": "Alleluja"
+            },
+            "piece": 1
+          },
+          "body": {
+            "kind": "lyrics",
+            "lines": [
+              "Alleluja"
+            ]
+          }
+        },
+        {
+          "key": "t#0",
+          "part": {
+            "kind": "page",
+            "number": 1
+          },
+          "body": {
+            "kind": "text",
+            "title": null,
+            "lines": [
+              "Ogłoszenie"
+            ]
+          }
+        },
+        {
+          "key": "img#0",
+          "part": {
+            "kind": "picture"
+          },
+          "body": {
+            "kind": "image",
+            "asset_id": "0f0f.png"
+          }
+        },
+        {
+          "key": "blank#0",
+          "part": {
+            "kind": "pause"
+          },
+          "body": {
+            "kind": "text",
+            "title": null,
+            "lines": []
+          }
+        }
+      ]
+    },
+    "warnings": [
+      {
+        "line": 1,
+        "code": "lines_before_first_section",
+        "detail": ""
+      },
+      {
+        "line": 7,
+        "code": "duplicate_section",
+        "detail": "V1"
+      },
+      {
+        "line": null,
+        "code": "unknown_section_in_order",
+        "detail": "V9"
+      },
+      {
+        "line": null,
+        "code": "other",
+        "detail": "something else"
+      }
+    ]
+  },
+  [
+    {
+      "outcome": "saved",
+      "song_id": "song-1",
+      "version": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    {
+      "outcome": "conflict"
+    },
+    {
+      "outcome": "invalid",
+      "reason": "no title"
+    }
+  ]
+]

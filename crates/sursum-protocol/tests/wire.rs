@@ -84,9 +84,8 @@ fn sample_profile() -> ScreenProfile {
     }
 }
 
-#[test]
-fn client_messages() {
-    let messages = vec![
+fn sample_client_messages() -> Vec<ClientMsg> {
+    vec![
         ClientMsg::Hello {
             protocol: PROTOCOL_VERSION,
             role: Role::Remote,
@@ -150,8 +149,12 @@ fn client_messages() {
             cmd: Command::UseChurch { church_id: ChurchId::from("church-0123456789abcdef") },
         },
         ClientMsg::Ping,
-    ];
-    insta::assert_json_snapshot!(messages);
+    ]
+}
+
+#[test]
+fn client_messages() {
+    insta::assert_json_snapshot!(sample_client_messages());
 }
 
 #[test]
@@ -159,6 +162,8 @@ fn server_messages() {
     let messages = vec![
         ServerMsg::Welcome { protocol: PROTOCOL_VERSION, build_id: "b".into() },
         ServerMsg::Screen { state: sample_screen() },
+        ServerMsg::Remote { state: sample_remote_state() },
+        ServerMsg::CmdResult { seq: 2, outcome: CmdOutcome::Applied { rev: Rev(8) } },
         ServerMsg::CmdResult { seq: 3, outcome: CmdOutcome::Stale { rev: Rev(8) } },
         ServerMsg::CmdResult { seq: 4, outcome: CmdOutcome::Rejected { code: ErrorCode::NotFound } },
         ServerMsg::Pong,
@@ -166,9 +171,8 @@ fn server_messages() {
     insta::assert_json_snapshot!(messages);
 }
 
-#[test]
-fn remote_state() {
-    let state = RemoteState {
+fn sample_remote_state() -> RemoteState {
+    RemoteState {
         rev: Rev(7),
         program: sample_screen(),
         next: Some(LiveSlide { deck: sample_deck(), slide_index: 0, gap: true }),
@@ -208,8 +212,12 @@ fn remote_state() {
             ChurchView { church_id: ChurchId::from("church-fedcba9876543210"), name: "Gowarzewo".into() },
             ChurchView { church_id: ChurchId::from("church-0123456789abcdef"), name: "Tulce".into() },
         ],
-    };
-    insta::assert_json_snapshot!(state);
+    }
+}
+
+#[test]
+fn remote_state() {
+    insta::assert_json_snapshot!(sample_remote_state());
 }
 
 #[test]
@@ -237,7 +245,8 @@ fn merge_report() {
     insta::assert_json_snapshot!(report);
 }
 
-/// An OpenSong import's report: problems are codes with data, worded by the remote.
+/// An OpenSong import's report: problems are codes with data, worded by the remote (every
+/// code once).
 #[test]
 fn import_report() {
     let problem = |file: &str, line, code| ImportProblem { file: file.into(), line, code };
@@ -264,6 +273,25 @@ fn import_report() {
                 ImportProblemCode::UnsupportedGroup { group: "Obrazek".into(), group_type: "image".into() },
             ),
             problem("", None, ImportProblemCode::StorageFailed),
+            problem("Barka", Some(1), ImportProblemCode::LinesBeforeFirstSection),
+            problem("Barka", None, ImportProblemCode::UnknownSectionInOrder { section: "V9".into() }),
+            problem("Stara", None, ImportProblemCode::AssumedWindows1250),
+            problem("Stara", None, ImportProblemCode::InvalidBytes),
+            problem("Stara", None, ImportProblemCode::RepeatedElement { element: "title".into() }),
+            problem("Bez tytułu", None, ImportProblemCode::TitleFromFileName),
+            problem("Pusta", None, ImportProblemCode::NoLyrics),
+            problem("notatka.txt", None, ImportProblemCode::NotOpenSong),
+            problem(
+                "Zablokowana",
+                None,
+                ImportProblemCode::Unreadable { detail: "permission denied".into() },
+            ),
+            problem("Sets/Niedziela", None, ImportProblemCode::EmptyGroup { group: "Pusta".into() }),
+            problem(
+                "Sets/Niedziela",
+                None,
+                ImportProblemCode::UnknownSectionInSetOrder { song: "Barka".into(), section: "V9".into() },
+            ),
         ],
     };
     insta::assert_json_snapshot!(report);
@@ -405,4 +433,232 @@ fn set_review() {
         }],
     };
     insta::assert_json_snapshot!(versions);
+}
+
+/// Commands that `client_messages` does not show in their envelope. Together the two lists hold
+/// every `Command` variant (checked by `every_command_is_pinned`).
+fn sample_commands() -> Vec<Command> {
+    vec![
+        Command::Prev,
+        Command::NextItem,
+        Command::PrevItem,
+        Command::GoToItemNumber { number: 3 },
+        Command::GoToSlide { slide_index: 2 },
+        Command::ToggleBlack,
+        Command::ShowNow { song_id: SongId::from("song-1") },
+        Command::AddSong { song_id: SongId::from("song-1") },
+        Command::AddText { title: "Ogłoszenia".into(), text: "Pierwsza strona\n\nDruga strona".into() },
+        Command::AddImage { title: "Plakat".into(), asset_id: AssetId::from("0f0f.png") },
+        Command::AddBlank { title: "Kazanie".into() },
+        Command::RemoveItem { item_id: ItemId::from("item-2") },
+        Command::MoveItem { item_id: ItemId::from("item-2"), to_index: 0 },
+        Command::UndoRemove,
+        Command::NewSet { name: "Niedziela".into(), date: Some("2026-11-29".into()) },
+        Command::ActivateSet { set_id: SetId::from("set") },
+        Command::DeleteSong { song_id: SongId::from("song-1") },
+        Command::SetLogo { asset_id: Some(AssetId::from("0f0f.png")) },
+        Command::SetLogo { asset_id: None },
+        Command::DisplayPower { action: PowerAction::On },
+        Command::DisplayPower { action: PowerAction::Standby },
+    ]
+}
+
+#[test]
+fn commands() {
+    insta::assert_json_snapshot!(sample_commands());
+}
+
+/// The wire name of a command. The match has no wildcard, so a new variant does not compile
+/// until it is named here, and `every_command_is_pinned` then asks for a sample of it.
+fn command_name(cmd: &Command) -> &'static str {
+    match cmd {
+        Command::Next => "next",
+        Command::Prev => "prev",
+        Command::NextItem => "next_item",
+        Command::PrevItem => "prev_item",
+        Command::GoTo { .. } => "go_to",
+        Command::GoToItemNumber { .. } => "go_to_item_number",
+        Command::GoToSlide { .. } => "go_to_slide",
+        Command::SetOverlay { .. } => "set_overlay",
+        Command::ToggleBlack => "toggle_black",
+        Command::ShowNow { .. } => "show_now",
+        Command::AddSong { .. } => "add_song",
+        Command::AddText { .. } => "add_text",
+        Command::AddImage { .. } => "add_image",
+        Command::AddBlank { .. } => "add_blank",
+        Command::RemoveItem { .. } => "remove_item",
+        Command::MoveItem { .. } => "move_item",
+        Command::UndoRemove => "undo_remove",
+        Command::NewSet { .. } => "new_set",
+        Command::DateSet { .. } => "date_set",
+        Command::CopySet { .. } => "copy_set",
+        Command::ActivateSet { .. } => "activate_set",
+        Command::RenameSet { .. } => "rename_set",
+        Command::DeleteSet { .. } => "delete_set",
+        Command::UndoDeleteSet => "undo_delete_set",
+        Command::KeepSetVersion { .. } => "keep_set_version",
+        Command::SetEndOfItem { .. } => "set_end_of_item",
+        Command::SetScreenProfile { .. } => "set_screen_profile",
+        Command::Calibrate { .. } => "calibrate",
+        Command::DeleteSong { .. } => "delete_song",
+        Command::NameChurch { .. } => "name_church",
+        Command::UseChurch { .. } => "use_church",
+        Command::SetLogo { .. } => "set_logo",
+        Command::UndoRemoveLogo => "undo_remove_logo",
+        Command::DisplayPower { .. } => "display_power",
+    }
+}
+
+/// Number of arms in `command_name`; raise it together with a new arm.
+const COMMAND_VARIANTS: usize = 34;
+
+#[test]
+fn every_command_is_pinned() {
+    let in_envelopes = sample_client_messages().into_iter().filter_map(|message| match message {
+        ClientMsg::Cmd { cmd, .. } => Some(cmd),
+        _ => None,
+    });
+    let pinned: Vec<Command> = in_envelopes.chain(sample_commands()).collect();
+    for cmd in &pinned {
+        // The name in `command_name` is the one on the wire.
+        let json = serde_json::to_value(cmd).unwrap();
+        assert_eq!(json["cmd"], command_name(cmd), "{cmd:?}");
+    }
+    let names: std::collections::BTreeSet<&str> = pinned.iter().map(command_name).collect();
+    assert_eq!(names.len(), COMMAND_VARIANTS, "a command has no sample: {names:?}");
+}
+
+/// Every value of the small enums the remote words or acts on: a renamed value would make an old
+/// remote show the wrong text or none.
+#[test]
+fn codes() {
+    use ErrorCode::*;
+    let errors = [
+        NotFound,
+        NoActiveSet,
+        Forbidden,
+        Unsupported,
+        InvalidProfile,
+        DisplayUnreachable,
+        DisplayBusy,
+        DisplayAuthFailed,
+        SetOnScreen,
+        InvalidDate,
+        StorageFailed,
+    ];
+    let overlays = [Overlay::None, Overlay::Black, Overlay::Logo];
+    let next_steps = [NextStep::Slide, NextStep::Gap, NextStep::Item, NextStep::Start, NextStep::End];
+    let power = [
+        DisplayPowerState::Unknown,
+        DisplayPowerState::On,
+        DisplayPowerState::Standby,
+        DisplayPowerState::WarmingUp,
+        DisplayPowerState::CoolingDown,
+    ];
+    let sections = [
+        SectionKind::Verse,
+        SectionKind::Chorus,
+        SectionKind::Bridge,
+        SectionKind::PreChorus,
+        SectionKind::Ending,
+        SectionKind::Intro,
+        SectionKind::Other,
+    ];
+    let item_kinds = [
+        SetItemKind::Song,
+        SetItemKind::Text,
+        SetItemKind::Image,
+        SetItemKind::Pause,
+        SetItemKind::MissingSong,
+    ];
+    let masks = [MaskMode::Black, MaskMode::None];
+    let install = [
+        InstallRefusal::NoKey,
+        InstallRefusal::NotSupervised,
+        InstallRefusal::BadBundle,
+        InstallRefusal::AlreadyCurrent,
+        InstallRefusal::Failed,
+        InstallRefusal::Busy,
+    ];
+    let restore = [
+        RestoreRefusal::NotSupervised,
+        RestoreRefusal::NotABackup,
+        RestoreRefusal::NewerVersion,
+        RestoreRefusal::OlderVersion,
+        RestoreRefusal::TooLarge,
+        RestoreRefusal::Failed,
+    ];
+    /// A struct, not a `json!` map: the map's key order depends on serde_json's features, which
+    /// differ between a workspace build and this crate alone.
+    #[derive(serde::Serialize)]
+    struct Codes<'a> {
+        errors: &'a [ErrorCode],
+        overlays: &'a [Overlay],
+        next_steps: &'a [NextStep],
+        display_power: &'a [DisplayPowerState],
+        sections: &'a [SectionKind],
+        item_kinds: &'a [SetItemKind],
+        masks: &'a [MaskMode],
+        install_refusals: &'a [InstallRefusal],
+        restore_refusals: &'a [RestoreRefusal],
+    }
+    insta::assert_json_snapshot!(Codes {
+        errors: &errors,
+        overlays: &overlays,
+        next_steps: &next_steps,
+        display_power: &power,
+        sections: &sections,
+        item_kinds: &item_kinds,
+        masks: &masks,
+        install_refusals: &install,
+        restore_refusals: &restore,
+    });
+}
+
+/// The song editor's REST payloads (`/api/songs/{id}/draft`, `/api/songs/preview`,
+/// `/api/songs/save`).
+#[test]
+fn editor() {
+    let draft = SongDraft {
+        song_id: Some(SongId::from("song-1")),
+        base_version: Some("ab".repeat(32)),
+        title: "Kiedy ranne wstają zorze".into(),
+        number: Some("12".into()),
+        presentation: "V1 V2".into(),
+        lyrics: "[V1]\n Kiedy ranne wstają zorze,\n---\n Tobie ziemia, Tobie morze".into(),
+    };
+    let warning = |line, code, detail: &str| MarkupWarning { line, code, detail: detail.into() };
+    let preview = DraftPreview {
+        deck: sample_deck(),
+        warnings: vec![
+            warning(Some(1), MarkupWarningCode::LinesBeforeFirstSection, ""),
+            warning(Some(7), MarkupWarningCode::DuplicateSection, "V1"),
+            warning(None, MarkupWarningCode::UnknownSectionInOrder, "V9"),
+            warning(None, MarkupWarningCode::Other, "something else"),
+        ],
+    };
+    let outcomes = [
+        SaveOutcome::Saved { song_id: SongId::from("song-1"), version: "cd".repeat(32) },
+        SaveOutcome::Conflict,
+        SaveOutcome::Invalid { reason: "no title".into() },
+    ];
+    insta::assert_json_snapshot!((draft, preview, outcomes));
+    let old: MarkupWarning = serde_json::from_str(r#"{"line":null,"code":"other"}"#).unwrap();
+    assert_eq!(old.detail, "");
+}
+
+/// The device list and the pairing request.
+#[test]
+fn devices() {
+    let devices = [DeviceView {
+        device_id: "dev-0123456789abcdef".into(),
+        name: "Tablet organisty".into(),
+        paired_at: "2026-11-22 09:41:00".into(),
+        this_device: true,
+    }];
+    let request =
+        PairRequest { pin: "123456".into(), name: "Tablet organisty".into(), church: "Tulce".into() };
+    insta::assert_json_snapshot!((devices, request));
+    let pair: PairRequest = serde_json::from_str(r#"{"pin":"123456","name":"Laptop"}"#).unwrap();
+    assert_eq!(pair.church, "");
 }

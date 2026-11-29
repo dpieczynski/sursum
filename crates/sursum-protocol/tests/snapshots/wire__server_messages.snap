@@ -121,6 +121,282 @@ expression: messages
     }
   },
   {
+    "t": "remote",
+    "state": {
+      "rev": 7,
+      "program": {
+        "rev": 7,
+        "live": {
+          "deck": {
+            "deck_id": "0123456789abcdef",
+            "fit_group": "0123456789abcdef",
+            "item_id": "item-1",
+            "title": "Kiedy ranne wstają zorze",
+            "slides": [
+              {
+                "key": "v1#0@0",
+                "part": {
+                  "kind": "section",
+                  "section": {
+                    "kind": "verse",
+                    "number": 1,
+                    "suffix": null,
+                    "label": null
+                  },
+                  "piece": 0
+                },
+                "body": {
+                  "kind": "lyrics",
+                  "lines": [
+                    "Kiedy ranne wstają zorze,"
+                  ]
+                }
+              },
+              {
+                "key": "o1#1@0",
+                "part": {
+                  "kind": "section",
+                  "section": {
+                    "kind": "other",
+                    "number": 1,
+                    "suffix": null,
+                    "label": "Alleluja"
+                  },
+                  "piece": 1
+                },
+                "body": {
+                  "kind": "lyrics",
+                  "lines": [
+                    "Alleluja"
+                  ]
+                }
+              },
+              {
+                "key": "t#0",
+                "part": {
+                  "kind": "page",
+                  "number": 1
+                },
+                "body": {
+                  "kind": "text",
+                  "title": null,
+                  "lines": [
+                    "Ogłoszenie"
+                  ]
+                }
+              },
+              {
+                "key": "img#0",
+                "part": {
+                  "kind": "picture"
+                },
+                "body": {
+                  "kind": "image",
+                  "asset_id": "0f0f.png"
+                }
+              },
+              {
+                "key": "blank#0",
+                "part": {
+                  "kind": "pause"
+                },
+                "body": {
+                  "kind": "text",
+                  "title": null,
+                  "lines": []
+                }
+              }
+            ]
+          },
+          "slide_index": 0,
+          "gap": false
+        },
+        "upcoming": null,
+        "overlay": "black",
+        "transition_ms": 250,
+        "layout": {
+          "content": {
+            "x": 600,
+            "y": 48,
+            "width": 1272,
+            "height": 984
+          },
+          "masks": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 600,
+              "height": 1080
+            }
+          ]
+        },
+        "calibration": null,
+        "logo": "0f0f.png"
+      },
+      "next": {
+        "deck": {
+          "deck_id": "0123456789abcdef",
+          "fit_group": "0123456789abcdef",
+          "item_id": "item-1",
+          "title": "Kiedy ranne wstają zorze",
+          "slides": [
+            {
+              "key": "v1#0@0",
+              "part": {
+                "kind": "section",
+                "section": {
+                  "kind": "verse",
+                  "number": 1,
+                  "suffix": null,
+                  "label": null
+                },
+                "piece": 0
+              },
+              "body": {
+                "kind": "lyrics",
+                "lines": [
+                  "Kiedy ranne wstają zorze,"
+                ]
+              }
+            },
+            {
+              "key": "o1#1@0",
+              "part": {
+                "kind": "section",
+                "section": {
+                  "kind": "other",
+                  "number": 1,
+                  "suffix": null,
+                  "label": "Alleluja"
+                },
+                "piece": 1
+              },
+              "body": {
+                "kind": "lyrics",
+                "lines": [
+                  "Alleluja"
+                ]
+              }
+            },
+            {
+              "key": "t#0",
+              "part": {
+                "kind": "page",
+                "number": 1
+              },
+              "body": {
+                "kind": "text",
+                "title": null,
+                "lines": [
+                  "Ogłoszenie"
+                ]
+              }
+            },
+            {
+              "key": "img#0",
+              "part": {
+                "kind": "picture"
+              },
+              "body": {
+                "kind": "image",
+                "asset_id": "0f0f.png"
+              }
+            },
+            {
+              "key": "blank#0",
+              "part": {
+                "kind": "pause"
+              },
+              "body": {
+                "kind": "text",
+                "title": null,
+                "lines": []
+              }
+            }
+          ]
+        },
+        "slide_index": 0,
+        "gap": true
+      },
+      "active_set": {
+        "set_id": "set",
+        "name": "Msza",
+        "items": [
+          {
+            "item_id": "item-1",
+            "number": 1,
+            "title": "Pieśń",
+            "kind": "song",
+            "song_id": "song-1",
+            "song_number": "123"
+          }
+        ],
+        "date": "2026-11-22T10:00",
+        "review": true
+      },
+      "sets": [
+        {
+          "set_id": "set",
+          "name": "Msza",
+          "items": 1,
+          "date": "2026-11-22T10:00",
+          "review": true
+        }
+      ],
+      "can_undo": false,
+      "display_power": {
+        "state": "unavailable",
+        "reason": "not_configured"
+      },
+      "screen_profile": {
+        "safe_area": {
+          "top": 48,
+          "right": 48,
+          "bottom": 48,
+          "left": 48
+        },
+        "exclusions": [
+          {
+            "name": "Strefa 1",
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "width": 600,
+              "height": 1080
+            },
+            "mask": "black"
+          }
+        ]
+      },
+      "screen_connected": true,
+      "next_step": "gap",
+      "end_of_item": "gap",
+      "songs_to_review": 2,
+      "church": {
+        "church_id": "church-0123456789abcdef",
+        "name": "Tulce"
+      },
+      "churches": [
+        {
+          "church_id": "church-fedcba9876543210",
+          "name": "Gowarzewo"
+        },
+        {
+          "church_id": "church-0123456789abcdef",
+          "name": "Tulce"
+        }
+      ]
+    }
+  },
+  {
+    "t": "cmd_result",
+    "seq": 2,
+    "outcome": {
+      "outcome": "applied",
+      "rev": 8
+    }
+  },
+  {
     "t": "cmd_result",
     "seq": 3,
     "outcome": {

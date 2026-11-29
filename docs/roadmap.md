@@ -181,9 +181,10 @@ process should be back in about 10 s instead of 15.5 s.
   non-ASCII `Host` header is refused
 - [ ] I. Polish texts outside `Msg` moved into it; the desktop program logs a failed window; the
   update sheet cannot stay locked when the status names no version
-- [ ] J. Tests: snapshots of every `Command` and the editor/device DTOs; e2e with two browser
+- [x] J. Tests: snapshots of every `Command` and the editor/device DTOs; e2e with two browser
   remotes and the upload flows; the WPE pass of `just e2e` runs only the screen suites; search
-  measured on the Pi without the per-song allocations
+  measured on the Pi without the per-song allocations (built 2026-11-30: measured on the laptop,
+  see M2; the Pi measurement stays open there)
 
 ### Before the first Sunday
 
@@ -305,7 +306,13 @@ manual run on a laptop + tablet and both hardware spikes are still open.
 - [x] SQLite schema (migration 2: `songs` with revisions, `song_history`; replaced by the `versions` table, ADR 0025)
 - [x] Backups (`VACUUM INTO`, 14 kept, at startup and before imports), `quick_check` at startup + automatic restore of the newest backup (damaged file kept in `corrupt/`)
 - [x] Whole-device backup (ADR 0018): `.sursum-backup` with the database (without PIN and paired devices) and all pictures, download from any remote, restore in admin mode staged and applied at the next start (device keeps its own credentials, replaced database kept in `backups/`); unused pictures removed only on request (admin, count first, hold to confirm)
-- [x] In-memory search with Polish folding (ł!) and ranking; ~1.2 ms per query over 5000 songs (laptop); remote search panel with Show now / Add / Edit
+- [x] In-memory search with Polish folding (ł!) and ranking; remote search panel with Show now / Add / Edit.
+  Speed over 5000 synthetic songs of 40 lines, six queries covering every rank path including the
+  all-words fallback that a query matching nothing runs for every song (`search_speed_with_5000_songs`,
+  release build, laptop with an Intel Core Ultra 7 258V, 2026-11-30, busy with other builds, so
+  rough): mean ≈ 5 ms, p95 ≈ 9 ms per query; before the fallback stopped allocating per song,
+  p95 ≈ 13 ms (the earlier "~1.2 ms" timed a single query). Ties are ordered by song id last.
+  Not yet measured on the Pi
 - [x] Keyboard-friendly song editor (OpenSong markup, `---` optional break) with server-compiled preview drawn by `sursum-slide`; revision history and optimistic locking (conflict detection)
 
 **Done when:** every convention has a synthetic fixture test; the real parish library imports

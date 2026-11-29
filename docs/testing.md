@@ -6,7 +6,7 @@ All tests are Rust; no Node or Python is needed.
 |---|---|
 | `just test` | unit + integration tests (native), incl. pure frontend logic (`fit_font_size`, backoff, labels) |
 | `just test-wasm` | `wasm-bindgen-test` in Chromium (via the chromedriver container): DOM measuring of `fit_deck` — chosen size fits and is the largest, longer lines/narrower areas shrink, one size per deck, independent of stage scaling; a preview or screen unmounted mid-work does not panic or cache a wrong size, and a snapshot during the screen's frame wait wins |
-| `just e2e` | builds the web apps and an `e2e-hooks` server, then WebDriver tests: all on Chromium, then on WPE WebKit, then the remote suites with the remotes on WebKitGTK (ADR 0021) |
+| `just e2e` | builds the web apps and an `e2e-hooks` server, then WebDriver tests: all on Chromium, then the suites whose screen follows `SURSUM_E2E_BROWSER` (`screen`, `remote`) on WPE WebKit, then the remote suites with the remotes on WebKitGTK (ADR 0021) |
 | `just lint` | rustfmt, leptosfmt, clippy `-D warnings` (native, `wasm32-unknown-unknown`, and the desktop program's Windows window), SPDX check, cargo-deny |
 | `just desktop-smoke` | starts the desktop program with an empty data folder until the remote in its window connects (needs a display; CI uses `dbus-run-session -- xvfb-run -a`) |
 | `just screenshots [dir]` | PNG screenshots of the screen and the remote (needs `just browsers`) |
@@ -66,10 +66,17 @@ started them another way).
   black first frame (server delays the WASM); editing the set never changes the screen (`data-deck-id`, `data-slide-key`, `data-transitions`); last slide stays when the harness stops the server
   and reconnect has no transition; one font size per
   song; preview matches screen; black in one tap; hold-to-delete + undo; pedal keys via WebDriver
-  key actions; a scripted second remote changing the screen during a hold; text never enters an exclusion zone; display power with the
-  fake backend.
-- **The screen's engine (ADR 0015, ADR 0027)**: the screen subset of the WebDriver suite also
-  runs **blocking** on WPE WebKit 2.54 with WebKit's own MiniBrowser, the device's browser:
+  key actions; a scripted second remote changing the screen during a hold; two browser remotes
+  pressing "next" at once (the second, frozen while the first presses, gets the Stale toast and
+  the screen advances once); text never enters an exclusion zone; display power with the
+  fake backend; the files chosen in Ustawienia (`remote_files`: a `.sursum` dry run then merge, an
+  OpenSong ZIP import, a refused and a real `.sursum-backup` restore). The browsers run in
+  containers that cannot see the test's files, so `choose_file` hands the bytes to the file
+  input in a script; for the restore the harness plays systemd (`Server::start_supervised` sets
+  `NOTIFY_SOCKET`, waits for the server to exit and starts it again).
+- **The screen's engine (ADR 0015, ADR 0027)**: the suites whose screen follows
+  `SURSUM_E2E_BROWSER` (`screen`, and `remote` for the preview and the cross-engine checks) also
+  run **blocking** on WPE WebKit 2.54 with WebKit's own MiniBrowser, the device's browser:
   `WPEWebDriver` starts `MiniBrowser --automation --headless --bg-color=black --size=1920x1080`
   (black first frame, crossfade/no crossfade on reconnect, last slide kept, one font size per
   song, exclusion zones, set edits not affecting the screen), using classic WebDriver only (no
@@ -80,7 +87,7 @@ started them another way).
   (`e2e/wpe.Containerfile`, its own image: forky's packages need forky's libc); forky follows sid,
   so these tests can run a newer WPE than the device until the device is rebuilt.
 - **The remote on WebKit (ADR 0021)**: the remote suites (`remote`, `remote_live`,
-  `remote_sets`, `remote_library`) run **blocking** with `SURSUM_E2E_REMOTE_BROWSER=webkitgtk`:
+  `remote_sets`, `remote_library`, `remote_files`) run **blocking** with `SURSUM_E2E_REMOTE_BROWSER=webkitgtk`:
   WebKitGTK's `WebKitWebDriver` and MiniBrowser under Xvfb (port 9517), the screen on Chromium.
   WebKit's driver returns "" as the
   text of anything with `overflow: hidden` and types nothing for "\n": read text with

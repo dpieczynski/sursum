@@ -55,6 +55,103 @@ async fn buttons_on_the_remote_drive_the_screen() -> anyhow::Result<()> {
     .await
 }
 
+/// Waits until the remote's "next" can be pressed: connected and with its first snapshot (the
+/// connection status can come first, and a disabled button ignores a click).
+async fn ready_to_press_next(remote: &WebDriver) -> anyhow::Result<()> {
+    let script =
+        "const next = document.querySelector('[data-testid=next]'); return !!next && !next.disabled;";
+    wait_until(Duration::from_secs(10), || async {
+        remote.execute(script, Vec::new()).await.is_ok_and(|ready| ready.json().as_bool() == Some(true))
+    })
+    .await
+    .context("the remote's next button never became enabled")
+}
+
+/// Blocks the page's only thread, tells the test so (a synchronous request to the port in
+/// `arguments[0]`), waits `arguments[1]` ms more, then presses "next" before the page could read
+/// anything that arrived meanwhile: the press carries the revision from before.
+const PRESS_NEXT_AFTER_FREEZE: &str = "
+    const [port, ms] = arguments;
+    const signal = new XMLHttpRequest();
+    signal.open('GET', `http://127.0.0.1:${port}/frozen`, false);
+    try { signal.send(); } catch (error) {}
+    const end = performance.now() + ms;
+    while (performance.now() < end) {}
+    const next = document.querySelector('[data-testid=next]');
+    const enabled = !next.disabled;
+    next.click();
+    return enabled;";
+
+/// Answers the frozen page's signal (see `PRESS_NEXT_AFTER_FREEZE`) once it arrives.
+async fn wait_for_freeze(signal: tokio::net::TcpListener) -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let accepted = tokio::time::timeout(Duration::from_secs(10), signal.accept()).await;
+    let (mut stream, _) = accepted.context("the second remote never froze")??;
+    let mut request = [0_u8; 1024];
+    let _ = stream.read(&mut request).await?;
+    let answer = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n";
+    stream.write_all(answer.as_bytes()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs a WebDriver server (just e2e)"]
+async fn a_stale_next_from_a_second_remote_is_refused_and_the_screen_advances_once() -> anyhow::Result<()> {
+    let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
+    server.remote("setup").await?.command(sursum_protocol::Command::GoToItemNumber { number: 1 }).await?;
+    with_engine(screen_engine(), 1920, 1080, async |screen| {
+        screen.goto(server.url("/screen/")).await?;
+        wait_for_slide(screen, "v1#").await?;
+        let first = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        // Two operators: the first on Chromium, the second on the remote engine under test (WebKit's
+        // drivers allow one session at a time).
+        with_engine(Browser::Chromium, 1280, 800, async |first_remote| {
+            with_engine(Browser::for_remote(), 1280, 800, async |second_remote| {
+                first_remote.goto(server.url("/remote/")).await?;
+                second_remote.goto(server.url("/remote/")).await?;
+                ready_to_press_next(first_remote).await?;
+                ready_to_press_next(second_remote).await?;
+                // The second operator's page freezes while the first presses "next"; then the
+                // second presses "next" too, having seen the slide from before.
+                let signal = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+                let args = vec![serde_json::json!(signal.local_addr()?.port()), serde_json::json!(3000)];
+                let frozen = second_remote.execute(PRESS_NEXT_AFTER_FREEZE, args);
+                let first_press = async {
+                    wait_for_freeze(signal).await?;
+                    first_remote.find(By::Css("[data-testid=next]")).await?.click().await?;
+                    wait_until(Duration::from_secs(2), || async {
+                        attribute(screen, SCREEN_ROOT, "data-slide-key").await != first
+                    })
+                    .await
+                    .context("the first press did not reach the screen while the second remote was frozen")
+                };
+                let (frozen, first_press) = tokio::join!(frozen, first_press);
+                let pressed_enabled = frozen?.json().as_bool() == Some(true);
+                first_press?;
+                anyhow::ensure!(pressed_enabled, "the second remote's next button was disabled when pressed");
+                let second = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+
+                // The toast means the second press was answered; by then a second step would
+                // have reached the screen.
+                let toast = second_remote.query(By::Css("[data-testid=toast]")).first().await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let now = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+                anyhow::ensure!(now == second, "the screen moved on from {second} to {now}");
+                let text = shown_text(&toast.context("the second remote showed no toast")?).await?;
+                anyhow::ensure!(text.contains("Już przełączone przez inny pilot"), "toast says {text:?}");
+                anyhow::ensure!(
+                    first_remote.find(By::Css("[data-testid=toast]")).await.is_err(),
+                    "the first remote, whose press went through, showed a toast"
+                );
+                Ok(())
+            })
+            .await
+        })
+        .await
+    })
+    .await
+}
+
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn preview_on_the_remote_matches_the_screen() -> anyhow::Result<()> {

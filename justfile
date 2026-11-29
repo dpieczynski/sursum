@@ -85,14 +85,17 @@ test-wasm:
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER_REMOTE=http://127.0.0.1:9515 \
         cargo test -p sursum-slide --target wasm32-unknown-unknown --test dom --test unmount
 
-# End-to-end tests: everything on Chromium, then the screen on WPE WebKit (MiniBrowser, ADR 0015), then
-# the remote on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit).
+# End-to-end tests: everything on Chromium, then the suites whose screen runs on the engine under test
+# (`screen`, `remote`) with the screen on WPE WebKit (MiniBrowser, ADR 0015), then the remote suites
+# on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit). The other suites
+# put their screen on Chromium or have none, so a WPE pass would only repeat the first.
 e2e: build-web
     cargo build -p sursum-server --features e2e-hooks
     SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads=1
-    SURSUM_E2E_BROWSER=wpe cargo test -p sursum-e2e -- --ignored --test-threads=1
+    SURSUM_E2E_BROWSER=wpe cargo test -p sursum-e2e --test screen --test remote -- --ignored --test-threads=1
     SURSUM_E2E_BROWSER=chromium SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
-        --test remote --test remote_live --test remote_sets --test remote_library -- --ignored --test-threads=1
+        --test remote --test remote_live --test remote_sets --test remote_library --test remote_files \
+        -- --ignored --test-threads=1
 
 # Screenshots of the screen and the remote, for a quick visual check.
 screenshots dir="screenshots": build-web

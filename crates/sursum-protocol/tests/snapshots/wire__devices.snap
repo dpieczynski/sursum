@@ -1,0 +1,19 @@
+---
+source: crates/sursum-protocol/tests/wire.rs
+expression: "(devices, request)"
+---
+[
+  [
+    {
+      "device_id": "dev-0123456789abcdef",
+      "name": "Tablet organisty",
+      "paired_at": "2026-11-22 09:41:00",
+      "this_device": true
+    }
+  ],
+  {
+    "pin": "123456",
+    "name": "Tablet organisty",
+    "church": "Tulce"
+  }
+]
