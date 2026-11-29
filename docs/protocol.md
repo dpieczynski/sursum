@@ -104,7 +104,8 @@ Screen    { state: ScreenState { rev, live?: { deck, slide_index, gap }, upcomin
             transition_ms, layout: ScreenLayout, calibration?: ScreenProfile, logo? } }
 Remote    { state: RemoteState { rev, program: ScreenState, next?, active_set?: SetView, sets,
             can_undo, display_power, screen_profile, screen_connected,
-            next_step: "slide"|"gap"|"item"|"start"|"end", end_of_item: "gap"|"continue",
+            next_step: "slide"|"gap"|"item"|"start"|"end",
+            steps: { prev, prev_item, next_item }, end_of_item: "gap"|"continue",
             songs_to_review, church?, churches } }
 CmdResult { seq, outcome: Applied{rev} | Stale{rev} | Rejected{code} }
 Pong      { }
@@ -114,6 +115,12 @@ part      = section { section: { kind, number?, suffix?, label? }, piece }  // k
           | page { number } | picture | pause           // bridge, pre_chorus, ending, intro, other
 body      = lyrics { lines } | text { title?, lines } | image { asset_id }
 ```
+
+`next_step` says what "next" does from here (`end`: nothing, so the button is off; `start`
+only when some item of the active set has something to show). `steps` says whether "previous",
+"previous item" and "next item" would change the screen; the server works both out by trying the
+command on a copy of the program, so the remote enables its buttons without knowing the set's
+order (hard rule 1), also at a removed live item and over items with nothing to show.
 
 `Slide.part` says which part of its item a slide shows, so the remote names tiles and the live
 position ("Zwrotka 2 (2)", "Slajd 3", "Obraz") without reading the slide key, which is an

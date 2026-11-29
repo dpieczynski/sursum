@@ -187,20 +187,14 @@ fn next_item_heading(state: &RemoteState) -> Option<String> {
     })
 }
 
-/// Whether "Wstecz" can do anything: not before the first slide of the first item.
+/// Whether "Wstecz" can do anything (the server says so).
 pub fn can_go_back(state: &RemoteState) -> bool {
-    let Some(live) = &state.program.live else { return false };
-    live.gap || live.slide_index > 0 || live_number(state).is_none_or(|number| number > 1)
+    state.steps.prev
 }
 
-/// Whether the previous and the next item exist.
+/// Whether "previous item" and "next item" can do anything (the server says so).
 pub fn item_steps(state: &RemoteState) -> (bool, bool) {
-    let count = state.active_set.as_ref().map_or(0, |set| set.items.len() as u32);
-    match live_number(state) {
-        Some(number) => (number > 1, number < count),
-        // Nothing live (or the live item was removed): "next item" starts the set.
-        None => (false, count > 0),
-    }
+    (state.steps.prev_item, state.steps.next_item)
 }
 
 #[cfg(test)]
@@ -270,6 +264,7 @@ mod tests {
             screen_profile: ScreenProfile::default(),
             screen_connected: true,
             next_step,
+            steps: AvailableSteps::default(),
             end_of_item: EndOfItem::Gap,
             songs_to_review: 0,
             church: None,
@@ -324,13 +319,14 @@ mod tests {
     }
 
     #[test]
-    fn steps_stop_at_the_ends_of_the_set() {
-        let first = state(Some(("i1", 0, false)), NextStep::Slide);
-        assert!(!can_go_back(&first));
-        assert_eq!(item_steps(&first), (false, true));
-        let second = state(Some(("i2", 0, false)), NextStep::Slide);
-        assert!(can_go_back(&second));
-        assert_eq!(item_steps(&second), (true, false));
-        assert_eq!(item_steps(&state(None, NextStep::Start)), (false, true));
+    fn the_step_buttons_follow_the_server() {
+        let mut ghost = state(Some(("removed", 0, false)), NextStep::Item);
+        assert!(!can_go_back(&ghost));
+        assert_eq!(item_steps(&ghost), (false, false));
+        // A removed live item with items before it: the server says "previous item" works,
+        // although the remote cannot find the live item's number in the set.
+        ghost.steps = AvailableSteps { prev: true, prev_item: true, next_item: false };
+        assert!(can_go_back(&ghost));
+        assert_eq!(item_steps(&ghost), (true, false));
     }
 }

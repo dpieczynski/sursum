@@ -208,6 +208,7 @@ fn sample_remote_state() -> RemoteState {
         screen_profile: sample_profile(),
         screen_connected: true,
         next_step: NextStep::Gap,
+        steps: AvailableSteps { prev: true, prev_item: false, next_item: true },
         end_of_item: EndOfItem::Gap,
         songs_to_review: 2,
         church: Some(ChurchView {

@@ -175,7 +175,7 @@ process should be back in about 10 s instead of 15.5 s.
 - [x] F. Editor and OpenSong edge cases: no warning for a `||` line, `---` in plain text is an
   optional break, an empty first `<title>`/`<lyrics>` does not hide the second, empty sections,
   decoding warnings for set files, real calendar dates in `is_set_date`
-- [ ] G. Program edge cases: `next_step` with only unplayable items, `is_pause` from the frozen
+- [x] G. Program edge cases: `next_step` with only unplayable items, `is_pause` from the frozen
   deck (ADR 0005), the remote's previous/next item from the server rather than worked out in the
   browser (hard rule 1)
 - [x] H. Pictures from `.sursum` files and device backups are checked before they are written; a

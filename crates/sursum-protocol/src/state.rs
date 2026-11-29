@@ -45,6 +45,19 @@ pub enum NextStep {
     End,
 }
 
+/// Which navigation buttons besides "next" (see [`NextStep`]) would change the screen from
+/// here. The server works it out (hard rule 1), so at a removed live item or over items with
+/// nothing to show the remote enables exactly what the commands would do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AvailableSteps {
+    /// "Previous" (`Command::Prev`) moves back a slide, out of the gap or to the item before.
+    pub prev: bool,
+    /// "Previous item" (`Command::PrevItem`) finds an item to show before this one.
+    pub prev_item: bool,
+    /// "Next item" (`Command::NextItem`) finds an item to show after this one (or starts the set).
+    pub next_item: bool,
+}
+
 /// What "next" does after an item's last slide.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,6 +197,9 @@ pub struct RemoteState {
     /// What "next" does from here.
     #[serde(default)]
     pub next_step: NextStep,
+    /// What "previous", "previous item" and "next item" can do from here.
+    #[serde(default)]
+    pub steps: AvailableSteps,
     /// What "next" does after an item's last slide (a device setting).
     #[serde(default)]
     pub end_of_item: EndOfItem,

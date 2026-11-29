@@ -33,7 +33,7 @@ pub use pairing::{DeviceView, Installation, PairOutcome, PairRequest, SessionInf
 pub use pictures::{PictureCleanup, PictureCleanupRequest};
 pub use slide::{Deck, SectionKind, SectionName, Slide, SlideBody, SlidePart};
 pub use state::{
-    ChurchView, DisplayPowerState, EndOfItem, LiveSlide, NextStep, Overlay, RemoteState, ScreenState,
-    SetItemKind, SetItemView, SetSummary, SetView, SongSummary,
+    AvailableSteps, ChurchView, DisplayPowerState, EndOfItem, LiveSlide, NextStep, Overlay, RemoteState,
+    ScreenState, SetItemKind, SetItemView, SetSummary, SetView, SongSummary,
 };
 pub use update::{InstallOutcome, InstallRefusal, LastSystemUpdate, SystemStatus, UpdateStatus};

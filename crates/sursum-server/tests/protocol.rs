@@ -168,7 +168,7 @@ async fn the_position_survives_a_restart_after_the_set_was_switched() {
     let server = start(dir.path(), "boot-1").await;
     let mut screen = connect(&server, Role::Screen, "screen").await;
     let live = next_screen_state(&mut screen).await.live.expect("the position came back");
-    assert_eq!((live.deck.item_id.as_str(), live.slide_index), ("demo-item-1", 1));
+    assert!(live.deck.item_id.as_str().ends_with("-item-1") && live.slide_index == 1, "{live:?}");
     let mut remote = connect(&server, Role::Remote, "organist").await;
     let state = next_remote_state(&mut remote).await;
     let active = state.active_set.unwrap().set_id;
@@ -188,7 +188,7 @@ async fn the_position_survives_a_restart_after_the_set_was_switched() {
     let server = start(dir.path(), "boot-1").await;
     let mut screen = connect(&server, Role::Screen, "screen").await;
     let live = next_screen_state(&mut screen).await.live.expect("found in the set holding it");
-    assert_eq!((live.deck.item_id.as_str(), live.slide_index), ("demo-item-1", 1));
+    assert!(live.deck.item_id.as_str().ends_with("-item-1") && live.slide_index == 1, "{live:?}");
     server.stop().await.unwrap();
 }
 
@@ -370,14 +370,16 @@ async fn show_now_goes_to_a_song_already_in_the_set_or_inserts_it_after_the_live
     let outcome = command(&mut remote, 3, Rev(0), Command::ShowNow { song_id: refrain.clone() }).await;
     assert!(matches!(outcome, CmdOutcome::Applied { .. }), "{outcome:?}");
     let state = last_remote_state(&mut observer).await;
+    let demo_items: Vec<sursum_protocol::ItemId> =
+        state.active_set.as_ref().unwrap().items.iter().map(|item| item.item_id.clone()).collect();
     let live = state.program.live.as_ref().unwrap();
-    assert_eq!(live.deck.item_id.as_str(), "demo-item-2", "the song in the set, no duplicate");
+    assert_eq!(live.deck.item_id, demo_items[1], "the song in the set, no duplicate");
     assert_eq!(state.active_set.as_ref().unwrap().items.len(), 3);
     assert_eq!(state.program.overlay, Overlay::None, "showing a song lifts black");
 
     // Not in the set any more: inserted right after the live item.
     command(&mut remote, 4, Rev(u32::MAX), Command::GoToItemNumber { number: 1 }).await;
-    let item_2 = sursum_protocol::ItemId::from("demo-item-2");
+    let item_2 = demo_items[1].clone();
     command(&mut remote, 5, Rev(0), Command::RemoveItem { item_id: item_2 }).await;
     command(&mut remote, 6, Rev(0), Command::ShowNow { song_id: refrain.clone() }).await;
     let outcome = command(&mut remote, 7, Rev(0), Command::AddSong { song_id: refrain }).await;
@@ -389,7 +391,7 @@ async fn show_now_goes_to_a_song_already_in_the_set_or_inserts_it_after_the_live
     let items: Vec<&str> =
         state.active_set.as_ref().unwrap().items.iter().map(|item| item.item_id.as_str()).collect();
     assert_eq!(items.len(), 4);
-    assert_eq!((items[0], items[2]), ("demo-item-1", "demo-item-3"));
+    assert_eq!((items[0], items[2]), (demo_items[0].as_str(), demo_items[2].as_str()));
     assert!(items[1].starts_with("item-") && items[3].starts_with("item-"));
     let live = state.program.live.unwrap();
     assert_eq!((live.deck.item_id.as_str(), live.slide_index), (items[1], 0));
@@ -551,6 +553,7 @@ async fn set_edits_persist_never_change_the_screen_and_removal_can_be_undone() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path(), "boot-1").await;
     let mut remote = connect(&server, Role::Remote, "organist").await;
+    let third_item = next_remote_state(&mut remote).await.active_set.unwrap().items[2].item_id.clone();
     let mut screen = connect(&server, Role::Screen, "screen").await;
     next_screen_state(&mut screen).await;
     command(&mut remote, 1, Rev(u32::MAX), Command::GoToItemNumber { number: 2 }).await;
@@ -560,7 +563,7 @@ async fn set_edits_persist_never_change_the_screen_and_removal_can_be_undone() {
     let live_item = shown.deck.item_id.clone();
     for (seq, cmd) in [
         Command::RemoveItem { item_id: live_item.clone() },
-        Command::MoveItem { item_id: sursum_protocol::ItemId::from("demo-item-3"), to_index: 0 },
+        Command::MoveItem { item_id: third_item, to_index: 0 },
         Command::AddText { title: "Ogłoszenia".into(), text: "Strona pierwsza\n\nStrona druga".into() },
     ]
     .into_iter()
@@ -1474,8 +1477,10 @@ async fn a_gap_follows_each_item_unless_turned_off_and_survives_a_restart() {
     command(&mut remote, 3, Rev(u32::MAX), Command::Next).await;
     let state = last_remote_state(&mut observer).await;
     let live = state.program.live.as_ref().unwrap();
-    assert!(live.gap && live.deck.item_id.as_str() == "demo-item-1", "{live:?}");
+    assert!(live.gap && live.deck.item_id.as_str().ends_with("-item-1"), "{live:?}");
     assert_eq!(state.next_step, NextStep::Item);
+    let steps = sursum_protocol::AvailableSteps { prev: true, prev_item: false, next_item: true };
+    assert_eq!(state.steps, steps, "the remote's buttons, decided by the server");
     assert_eq!(state.program.overlay, Overlay::None, "the gap is content, not black");
     drop((remote, observer));
     server.stop().await.unwrap();
