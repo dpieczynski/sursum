@@ -4,7 +4,7 @@
 
 use sursum_protocol::{NextStep, Overlay, RemoteState, Slide, SlideBody, SlidePart};
 
-use crate::messages::{Msg, pl, section_title};
+use crate::messages::{Msg, next_slide_of, pl, section_title, slide_of};
 
 /// What the congregation sees right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,7 @@ pub fn live_position(state: &RemoteState) -> Option<String> {
     }
     let slide = live.deck.slides.get(live.slide_index as usize)?;
     let count = live.deck.slides.len();
-    let counter = format!("{} {} z {count}", pl(Msg::SlideOf), live.slide_index + 1);
+    let counter = slide_of(live.slide_index as usize + 1, count);
     let numbered_page = matches!(slide.part, SlidePart::Page { .. });
     Some(match slide_name(slide).filter(|_| !numbered_page) {
         Some(name) => format!("{name} · {counter}"),
@@ -161,7 +161,7 @@ pub fn next_caption(state: &RemoteState) -> NextCaption {
                 .program
                 .live
                 .as_ref()
-                .map(|live| format!("→ {} z {}", live.slide_index + 2, live.deck.slides.len()))
+                .map(|live| next_slide_of(live.slide_index as usize + 2, live.deck.slides.len()))
                 .unwrap_or_default();
             caption(text, Tone::Normal)
         }

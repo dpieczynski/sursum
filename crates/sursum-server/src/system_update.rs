@@ -297,7 +297,8 @@ pub fn apply(data_dir: &Path, trusted: &VerifyingKey, slots: &Slots) -> anyhow::
         // and the database copy is not needed.
         let _ = std::fs::remove_file(dir.join(TRIAL));
         let _ = remove_database_copies(data_dir);
-        let failed = version.unwrap_or_else(|| "the uploaded update".into());
+        // Empty when the version could not be read: the remote words that itself.
+        let failed = version.unwrap_or_default();
         write_json(&dir, OUTCOME, &LastSystemUpdate::RolledBack { failed, database_restored: false })?;
     }
     result
@@ -362,7 +363,8 @@ pub fn clear_unfinished_install(data_dir: &Path) -> anyhow::Result<bool> {
     remove_database_copies(data_dir)?;
     if interrupted {
         // The remote says the update did not install, as it does after a failed install.
-        let failed = version.unwrap_or_else(|| "the uploaded update".into());
+        // Empty when the version could not be read: the remote words that itself.
+        let failed = version.unwrap_or_default();
         write_json(&dir, OUTCOME, &LastSystemUpdate::RolledBack { failed, database_restored: false })?;
     }
     Ok(removed)
@@ -818,6 +820,28 @@ mod tests {
         );
         assert!(!data.path().join(DIR).join("before-v2.db").exists());
         assert!(!clear_unfinished_install(data.path()).unwrap(), "a normal boot changes nothing");
+    }
+
+    #[test]
+    fn an_interrupted_install_without_its_note_ends_without_a_version() {
+        let key = key();
+        let data = tempfile::tempdir().unwrap();
+        let device = Device::new('a');
+        drop(Database::open(data.path()).unwrap());
+        let file = update(data.path(), &key, "v2");
+        let updates = uploaded(data.path(), &file, &key, &device.slots);
+        updates.stage(data.path(), &updates.incoming(data.path()).unwrap()).unwrap();
+        std::fs::remove_file(data.path().join(DIR).join(READY_NOTE)).unwrap();
+        let status = updates.status(data.path()).unwrap();
+        assert!(status.installing && status.target.is_none(), "installing, version unknown");
+        assert!(clear_unfinished_install(data.path()).unwrap());
+        let status = updates.status(data.path()).unwrap();
+        assert!(!status.installing && !status.on_trial, "the remote's sheet unlocks on this");
+        assert_eq!(
+            status.last,
+            Some(LastSystemUpdate::RolledBack { failed: String::new(), database_restored: false }),
+            "no placeholder text for the remote to show"
+        );
     }
 
     #[test]

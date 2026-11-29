@@ -27,11 +27,16 @@ pub enum Phase {
     Checking,
     Committed,
     RolledBack,
+    /// The server reports no update in progress, but its record of the last one does not name
+    /// the followed version (an install that failed before its version was read, a status with
+    /// no target, or the moment before the outcome is written). The update is over either way;
+    /// "O programie" says how it ended.
+    Ended,
 }
 
 impl Phase {
     fn finished(self) -> bool {
-        matches!(self, Phase::Committed | Phase::RolledBack)
+        matches!(self, Phase::Committed | Phase::RolledBack | Phase::Ended)
     }
 }
 
@@ -70,15 +75,19 @@ fn in_progress(status: &UpdateStatus) -> Option<String> {
     (system.installing || system.on_trial).then(|| system.target.clone().unwrap_or_default())
 }
 
-/// The phase of the update to `version` from a status answer (`None`: no answer).
+/// The phase of the update to `version` from a status answer (`None`: no answer, the device is
+/// restarting). Once the server answers with neither an install nor a trial in progress, the
+/// update has ended, whatever its record says: the server writes the update and its trial before
+/// it lets go of "installing", and ends a failed trial before it starts, so the sheet unlocks.
 fn phase_of(status: Option<&UpdateStatus>, version: &str) -> Phase {
     let Some(system) = status.and_then(|status| status.system.as_ref()) else { return Phase::Restarting };
+    let named = |other: &str| !version.is_empty() && other == version;
     match &system.last {
         _ if system.installing => Phase::Writing,
         _ if system.on_trial => Phase::Checking,
-        Some(LastSystemUpdate::Committed { version: done }) if done == version => Phase::Committed,
-        Some(LastSystemUpdate::RolledBack { failed, .. }) if failed == version => Phase::RolledBack,
-        _ => Phase::Restarting,
+        Some(LastSystemUpdate::Committed { version: done }) if named(done) => Phase::Committed,
+        Some(LastSystemUpdate::RolledBack { failed, .. }) if named(failed) => Phase::RolledBack,
+        _ => Phase::Ended,
     }
 }
 
@@ -142,6 +151,7 @@ fn sheet_lines(followed: &Followed) -> Vec<String> {
         Phase::Checking => Msg::SystemUpdateChecking,
         Phase::Committed => Msg::SystemUpdateCommitted,
         Phase::RolledBack => Msg::SystemUpdateRolledBack,
+        Phase::Ended => Msg::SystemUpdateEnded,
     };
     let mut lines = Vec::new();
     if !followed.version.is_empty() {
@@ -178,12 +188,31 @@ mod tests {
         assert_eq!(phase(Some(&status(true, false, None))), Phase::Writing);
         assert_eq!(phase(None), Phase::Restarting);
         assert_eq!(phase(Some(&status(false, true, None))), Phase::Checking);
-        let older = Some(LastSystemUpdate::Committed { version: "v1".into() });
-        assert_eq!(phase(Some(&status(false, false, older))), Phase::Restarting);
         let done = Some(LastSystemUpdate::Committed { version: "v2".into() });
         assert_eq!(phase(Some(&status(false, false, done))), Phase::Committed);
         let failed = Some(LastSystemUpdate::RolledBack { failed: "v2".into(), database_restored: true });
         assert_eq!(phase(Some(&status(false, false, failed))), Phase::RolledBack);
+    }
+
+    #[test]
+    fn the_sheet_unlocks_once_the_server_reports_no_update_in_progress() {
+        // The record names an older update, another file, or nothing: still over.
+        let older = Some(LastSystemUpdate::Committed { version: "v1".into() });
+        assert_eq!(phase_of(Some(&status(false, false, older)), "v2"), Phase::Ended);
+        let unnamed = Some(LastSystemUpdate::RolledBack { failed: String::new(), database_restored: false });
+        assert_eq!(phase_of(Some(&status(false, false, unnamed)), "v2"), Phase::Ended);
+        assert_eq!(phase_of(Some(&status(false, false, None)), "v2"), Phase::Ended);
+        // Followed without a version (the status named no target): never "stuck", never a
+        // claim about a version it does not know.
+        let mut no_target = status(true, false, None);
+        no_target.system.as_mut().unwrap().target = None;
+        assert_eq!(in_progress(&no_target), Some(String::new()));
+        assert_eq!(phase_of(Some(&no_target), ""), Phase::Writing);
+        let done = Some(LastSystemUpdate::Committed { version: "v2".into() });
+        assert_eq!(phase_of(Some(&status(false, false, done)), ""), Phase::Ended);
+        assert!(Phase::Ended.finished());
+        // No answer is a restart, not the end.
+        assert_eq!(phase_of(None, ""), Phase::Restarting);
     }
 
     #[test]
