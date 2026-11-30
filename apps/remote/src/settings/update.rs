@@ -29,7 +29,14 @@ enum Step {
 #[component]
 pub fn Updates() -> impl IntoView {
     let status = RwSignal::new(None::<UpdateStatus>);
-    leptos::task::spawn_local(async move { status.set(get_json("/api/update/status").await) });
+    // Asked when the view opens and again when a followed update ends (the maintenance sheet
+    // points here for its outcome), so these lines are never the ones from before the update.
+    let maintenance = expect_context::<Maintenance>();
+    let ended = Memo::new(move |_| maintenance.ended());
+    Effect::new(move |_| {
+        ended.track();
+        leptos::task::spawn_local(async move { status.set(get_json("/api/update/status").await) });
+    });
     let lines = move || {
         status.get().map(|status| {
             update_lines(&status)

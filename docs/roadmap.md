@@ -179,7 +179,7 @@ process should be back in about 10 s instead of 15.5 s.
   browser (hard rule 1)
 - [x] H. Pictures from `.sursum` files and device backups are checked before they are written; a
   non-ASCII `Host` header is refused
-- [ ] I. Polish texts outside `Msg` moved into it; the desktop program logs a failed window; the
+- [x] I. Polish texts outside `Msg` moved into it; the desktop program logs a failed window; the
   update sheet cannot stay locked when the status names no version
 - [ ] J. Tests: snapshots of every `Command` and the editor/device DTOs; e2e with two browser
   remotes and the upload flows; the WPE pass of `just e2e` runs only the screen suites; search

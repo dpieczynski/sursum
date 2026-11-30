@@ -26,30 +26,47 @@ const TITLE: &str = "Sursum";
 fn main() -> anyhow::Result<()> {
     let log = logging::LogFile::default();
     log.install();
+    let result = run(&log);
+    if let Err(error) = &result {
+        // On Windows the program has no console, so an error returned from `main` is printed to
+        // nowhere; the log file is the only trace. This covers a window that cannot open (e.g.
+        // WebView2 missing), where there is no web view to show a message page in either.
+        tracing::error!(?error, "the program stopped with an error");
+    }
+    result
+}
+
+/// Opens the window, starts the server for it and stops the server when the window closes.
+fn run(log: &logging::LogFile) -> anyhow::Result<()> {
     let data_dir = data_dir::default();
     let web_data = data_dir.as_ref().map(|dir| dir.join("webview"));
 
     // The window's toolkit wants the main thread; the server runs on the runtime's workers.
     let runtime = tokio::runtime::Runtime::new().context("starting the async runtime")?;
     let mut running = None;
-    let shown =
-        window::run(TITLE, web_data.as_deref(), || match start(&runtime, data_dir.as_deref(), &log) {
-            Ok(started) => {
-                let origin = format!("http://{}", started.server.addr);
-                tracing::info!(%origin, "opening the window");
-                running = Some(started);
-                Content::Remote { origin }
-            }
-            Err(Failure::AlreadyRunning) => Content::Message(messages::already_running()),
-            Err(Failure::Broken(error)) => {
-                tracing::error!(?error, "the program could not start");
-                Content::Message(messages::could_not_start(log.path().as_deref()))
-            }
-        });
-    if let Some(started) = running {
-        runtime.block_on(started.server.stop())?;
+    let shown = window::run(TITLE, web_data.as_deref(), || match start(&runtime, data_dir.as_deref(), log) {
+        Ok(started) => {
+            let origin = format!("http://{}", started.server.addr);
+            tracing::info!(%origin, "opening the window");
+            running = Some(started);
+            Content::Remote { origin }
+        }
+        Err(Failure::AlreadyRunning) => Content::Message(messages::already_running()),
+        Err(Failure::Broken(error)) => {
+            tracing::error!(?error, "the program could not start");
+            Content::Message(messages::could_not_start(log.path().as_deref()))
+        }
+    });
+    let stopped = running.map_or(Ok(()), |started| runtime.block_on(started.server.stop()));
+    match (shown, stopped) {
+        // `main` logs one error; the window's says why the program ended, so this one is
+        // logged here rather than lost.
+        (Err(window), Err(error)) => {
+            tracing::error!(?error, "the server did not stop cleanly");
+            Err(window)
+        }
+        (shown, stopped) => shown.and(stopped),
     }
-    shown
 }
 
 /// The server, and the lock that makes this copy of the program its only user.

@@ -48,6 +48,8 @@ pub enum LastSystemUpdate {
     /// The new system did not come up healthy (or could not be written); the device runs the
     /// system it had before.
     RolledBack {
+        /// The version that did not install or run; empty if it could not even be read (a
+        /// damaged staged file, an install interrupted before its note was read).
         failed: String,
         /// The database was put back to the copy taken before the update (the new system had
         /// already changed its structure); changes made during the failed trial are gone.
