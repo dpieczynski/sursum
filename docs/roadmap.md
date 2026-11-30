@@ -194,8 +194,9 @@ process should be back in about 10 s instead of 15.5 s.
   used the affected AVX-512 backend), and two flaky tests (the OpenSong ZIP import test raced a
   display-power snapshot; the look-ahead test on WebKitGTK raced the first scroll to the live row)
 - [ ] Follow-up: CI's WebKitGTK pass failed
-  `a_pedal_key_can_be_learned_and_page_keys_work_even_while_typing` twice on one head of #44 and
-  never locally; if it comes back, make the click on "Naucz" wait until the key panel has stopped
+  `a_pedal_key_can_be_learned_and_page_keys_work_even_while_typing` ("learn mode") twice on one
+  head of #44, not reproduced locally (one local run failed it differently, on a stale element);
+  if it comes back, make the click on "Naucz" wait until the key panel has stopped
   scrolling
 
 ### Before the first Sunday
