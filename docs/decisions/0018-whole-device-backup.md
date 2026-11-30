@@ -43,7 +43,10 @@ asked for a full backup (2026-11-17).
 - Pictures stay in the store even when the restored database no longer uses them. They are
   removed only on request (amendment below).
 - A restore during an update's trial is not guarded against: a rollback of that update would
-  bring back the pre-update database. Both are admin actions done outside Mass.
+  bring back the pre-update database. Both are admin actions done outside Mass. (Amended
+  2026-11-29: a restore is now refused with `busy` while a system update is installing or on
+  trial, and while another restore or update holds the maintenance lock, which a staged restore
+  keeps until the server exits.)
 
 ## Amendment (2026-11-17): removing unused pictures on request
 Pictures are never removed automatically (the maintainer's choice). In admin mode,

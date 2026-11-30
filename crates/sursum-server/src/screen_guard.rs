@@ -19,15 +19,32 @@ use crate::actor::StateHandle;
 pub struct ScreenGuardConfig {
     /// The command and its arguments, e.g. `["systemctl", "restart", "sursum-kiosk"]`.
     pub restart_command: Vec<String>,
-    /// How long the screen may be away before the command runs. The default is well above the
-    /// screen's own reconnect delay (at most about 5 s) plus the server's Hello timeout (5 s), so
-    /// a kiosk that is reconnecting by itself is not restarted.
+    /// How long the screen may be away before the command runs (default [`DEFAULT_GRACE_S`]).
     #[serde(default = "default_grace_s")]
     pub grace_s: u64,
 }
 
+/// The default grace, in seconds: the smallest whole number above the longest reconnect of a
+/// screen that is fine ([`LONGEST_RECONNECT`] plus the server's Hello timeout, 10.25 s), so a
+/// kiosk that reconnects by itself is never restarted. Kept that low because MiniBrowser does
+/// not restart a dead web process (ADR 0027): until the guard acts, the screen shows black or
+/// the logo (15.5 s on the Pi with the earlier 15 s).
+pub const DEFAULT_GRACE_S: u64 = 11;
+
+/// The longest a screen waits before it tries to connect again: `sursum-client`'s largest
+/// backoff (5 s) plus its jitter (up to 250 ms). The client lives in a WebAssembly crate the
+/// server cannot depend on, so this mirrors it; change both together. (On the kiosk, with the
+/// server up, the first try normally succeeds after 0.25–0.5 s; this bounds the worst case.)
+const LONGEST_RECONNECT: Duration = Duration::from_millis(5_250);
+
+// A shorter default would restart a kiosk that is merely reconnecting.
+const _: () = assert!(
+    Duration::from_secs(DEFAULT_GRACE_S).as_millis()
+        > LONGEST_RECONNECT.as_millis() + crate::ws::HELLO_TIMEOUT.as_millis()
+);
+
 fn default_grace_s() -> u64 {
-    15
+    DEFAULT_GRACE_S
 }
 
 /// After the server starts, the kiosk gets this long to connect for the first time (the browser
@@ -127,5 +144,18 @@ async fn restart_kiosk(command: &[String]) {
         Ok(Ok(status)) => tracing::error!(%status, "the kiosk restart command failed"),
         Ok(Err(error)) => tracing::error!(%error, "could not run the kiosk restart command"),
         Err(_) => tracing::error!("the kiosk restart task failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_grace_is_the_smallest_whole_second_above_a_reconnect() {
+        let longest = LONGEST_RECONNECT + crate::ws::HELLO_TIMEOUT;
+        let grace = Duration::from_secs(DEFAULT_GRACE_S);
+        assert!(grace > longest && grace - longest <= Duration::from_secs(1), "{grace:?} for {longest:?}");
+        assert!(STARTUP_GRACE > grace, "a browser that starts after the server gets longer");
     }
 }

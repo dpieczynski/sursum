@@ -54,7 +54,9 @@ managed policies, Chromium's kiosk unit and `start.html`.
   update's trial, then ordered after the kiosk, would never start its clock or roll back; the trial
   is now ordered after the server only.
 - A dead web process is not restarted by MiniBrowser; the screen guard's grace (15 s) decides how
-  long the screen shows black or the logo. Shortening it is a separate question.
+  long the screen shows black or the logo. Shortening it is a separate question. (Amended
+  2026-11-29: the default grace is now 11 s, the smallest whole second above a screen's longest
+  reconnect, 5.25 s of backoff plus the server's 5 s Hello timeout; 60 s after startup stays.)
 - The WebDriver screen tests ran WPE 2.48 through cog (ADR 0015); they moved to 2.54 with
   headless MiniBrowser the same day (ADR 0015 amendment of 2026-11-25). Chromium stays in the
   tests for the remote.

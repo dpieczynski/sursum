@@ -306,6 +306,7 @@ pub enum Msg {
     BackupOlderVersion,
     BackupTooLarge,
     BackupFailed,
+    BackupBusy,
     PictureCleanup,
     PictureCleanupTitle,
     PictureCleanupChecking,
@@ -692,6 +693,9 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::BackupFailed => {
             "Przywracanie nie powiodło się (np. brak miejsca). Dane urządzenia się nie zmieniły."
         }
+        Msg::BackupBusy => {
+            "Trwa aktualizacja systemu albo przywracanie innej kopii. Spróbuj ponownie za kilka minut."
+        }
         Msg::PictureCleanup => "Usuń nieużywane obrazy",
         Msg::PictureCleanupTitle => "Nieużywane obrazy",
         Msg::PictureCleanupChecking => "Sprawdzanie…",
@@ -715,6 +719,7 @@ pub fn restore_refusal(reason: sursum_protocol::RestoreRefusal) -> Msg {
         RestoreRefusal::OlderVersion => Msg::BackupOlderVersion,
         RestoreRefusal::TooLarge => Msg::BackupTooLarge,
         RestoreRefusal::Failed => Msg::BackupFailed,
+        RestoreRefusal::Busy => Msg::BackupBusy,
     }
 }
 

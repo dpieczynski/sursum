@@ -62,7 +62,7 @@ kernel for it).
   itself may reach localhost only.
 - **Display power and screen guard**: `/etc/sursum/config.toml` (image defaults; the device's own
   `/var/lib/sursum/config.toml` wins) switches the TV on and to standby over HDMI-CEC and lets the
-  server restart the kiosk when no screen has been connected for 15 s, through
+  server restart the kiosk when no screen has been connected for 11 s, through
   `sursum-kiosk-restart.path` (the server itself has no privileges).
 - **Updates** (ADR 0019, ADR 0022; the only kind): `just image` also writes
   `target/sursum-system-<version>.sursum-system`. Upload it in the remote (O programie →

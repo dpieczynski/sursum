@@ -86,6 +86,8 @@ async fn a_backup_from_one_device_brings_another_to_the_same_state_after_a_resta
     tokio::time::timeout(Duration::from_secs(5), server.restart_requested())
         .await
         .expect("the server asks to be restarted into the backup");
+    // Until the process exits, nothing may replace the staged backup.
+    assert_eq!(restore(&server, &backup).await, RestoreOutcome::Refused { reason: RestoreRefusal::Busy });
     assert!(sursum_server::assets::exists(spare.path(), &picture));
     server.stop().await.unwrap();
 

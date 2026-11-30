@@ -1749,3 +1749,61 @@ async fn the_desktop_program_prepares_a_set_for_the_church_chosen_and_it_reaches
         server.stop().await.unwrap();
     }
 }
+
+/// A screen whose page hangs with its socket open stops reading: once the socket's buffers are
+/// full, the server's sends to it wait. The session must still end, so the screen guard sees the
+/// kiosk gone, instead of waiting on that send forever while its idle deadline goes unchecked.
+#[tokio::test]
+async fn a_screen_that_stops_reading_counts_as_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path(), "boot-1").await;
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    // A small receive buffer, so the screen's side fills after a few snapshots.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let stream = socket.connect(server.addr).await.unwrap();
+    let url = format!("ws://{}/ws/screen", server.addr);
+    let (mut screen, _) = tokio_tungstenite::client_async(url, MaybeTlsStream::Plain(stream)).await.unwrap();
+    let hello = ClientMsg::Hello {
+        protocol: PROTOCOL_VERSION,
+        role: Role::Screen,
+        client_id: ClientId::from("hung screen"),
+        build_id: "test".into(),
+    };
+    send(&mut screen, &hello).await;
+    while !next_remote_state(&mut remote).await.screen_connected {}
+
+    // A long announcement on screen makes every screen snapshot large; black on and off sends
+    // one after another. The screen reads none of them (nor sends anything) from here on.
+    let text = "Ogłoszenie parafialne o porządku nabożeństw w przyszłym tygodniu\n".repeat(2_000);
+    let added = command(&mut remote, 1, Rev(0), Command::AddText { title: "Ogłoszenia".into(), text }).await;
+    assert!(matches!(added, CmdOutcome::Applied { .. }));
+    let items = next_remote_state(&mut remote).await.active_set.expect("the demo set").items.len();
+    let number = u32::try_from(items).unwrap();
+    let shown = command(&mut remote, 2, Rev(0), Command::GoToItemNumber { number }).await;
+    assert!(matches!(shown, CmdOutcome::Applied { .. }));
+    // Every frame is watched while black goes on and off (a `command` would skip the snapshot
+    // that reports the screen gone), and the wait ends at the first one that does. Well within
+    // the 30 s idle limit counted from `Hello`: only the bounded send can end the session.
+    let gone = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut toggles = 3..63;
+        let mut waiting_for_result = false;
+        loop {
+            if !waiting_for_result && let Some(seq) = toggles.next() {
+                send(&mut remote, &ClientMsg::Cmd { seq, base_rev: Rev(0), cmd: Command::ToggleBlack }).await;
+                waiting_for_result = true;
+            }
+            let Some(Ok(frame)) = remote.next().await else { panic!("the remote's socket closed") };
+            let Message::Text(text) = frame else { continue };
+            match serde_json::from_str(text.as_str()) {
+                Ok(ServerMsg::Remote { state }) if !state.screen_connected => return,
+                Ok(ServerMsg::CmdResult { .. }) => waiting_for_result = false,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(gone.is_ok(), "a screen that stopped reading still counts as connected");
+    drop(screen);
+    server.stop().await.unwrap();
+}

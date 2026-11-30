@@ -380,6 +380,7 @@ fn backup() {
         RestoreOutcome::Restored { summary },
         RestoreOutcome::Refused { reason: RestoreRefusal::NewerVersion },
         RestoreOutcome::Refused { reason: RestoreRefusal::OlderVersion },
+        RestoreOutcome::Refused { reason: RestoreRefusal::Busy },
     ];
     insta::assert_json_snapshot!(outcomes);
 }

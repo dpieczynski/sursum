@@ -174,11 +174,36 @@ async fn main() -> anyhow::Result<()> {
     let server = sursum_server::start(config, &SystemPlatform).await?;
     println!("listening on http://{}", server.addr);
     tokio::select! {
-        signal = tokio::signal::ctrl_c() => signal?,
+        signal = stop_signal() => signal?,
         () = server.restart_requested() => tracing::info!("exiting so the service starts again and restores the backup"),
     }
     tracing::info!("shutting down");
-    server.stop().await
+    // A long upload or download must not hold up a reboot until systemd kills the service.
+    match tokio::time::timeout(std::time::Duration::from_secs(10), server.stop()).await {
+        Ok(stopped) => stopped,
+        Err(_) => {
+            tracing::warn!("requests were still open after 10 s; exiting anyway");
+            Ok(())
+        }
+    }
+}
+
+/// Resolves when the server is asked to stop: Ctrl+C, or on Unix also SIGTERM, which is how
+/// systemd stops the service. Either way the server stops through `server.stop()`: it stops
+/// accepting connections and lets open requests finish instead of exiting mid-request.
+async fn stop_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            signal = tokio::signal::ctrl_c() => signal,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await
+    }
 }
 
 fn run_system_task(task: &SystemTask, data_dir: &std::path::Path) -> anyhow::Result<()> {

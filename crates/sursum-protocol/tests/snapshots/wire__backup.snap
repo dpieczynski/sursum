@@ -20,5 +20,9 @@ expression: outcomes
   {
     "outcome": "refused",
     "reason": "older_version"
+  },
+  {
+    "outcome": "refused",
+    "reason": "busy"
   }
 ]
