@@ -188,13 +188,18 @@ impl Server {
         })
     }
 
-    /// Waits until the process exits by itself (e.g. to restore a staged backup).
+    /// Waits until the process exits by itself and successfully (e.g. to restore a staged
+    /// backup); a failed exit is an error with the server's log.
     pub async fn wait_for_exit(&mut self, timeout: Duration) -> anyhow::Result<()> {
         let child = self.child.as_mut().context("the server is not running")?;
         let start = Instant::now();
         while start.elapsed() < timeout {
-            if child.try_wait()?.is_some() {
+            if let Some(status) = child.try_wait()? {
                 self.child = None;
+                if !status.success() {
+                    let log = std::fs::read_to_string(self.log_path()).unwrap_or_default();
+                    bail!("the server exited with {status}; its log:\n{log}");
+                }
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(50)).await;

@@ -92,6 +92,12 @@ fn sample_client_messages() -> Vec<ClientMsg> {
             client_id: ClientId::from("c1"),
             build_id: "b".into(),
         },
+        ClientMsg::Hello {
+            protocol: PROTOCOL_VERSION,
+            role: Role::Screen,
+            client_id: ClientId::from("screen-1"),
+            build_id: "b".into(),
+        },
         ClientMsg::Cmd { seq: 3, base_rev: Rev(7), cmd: Command::Next },
         ClientMsg::Cmd {
             seq: 4,
@@ -468,49 +474,14 @@ fn commands() {
     insta::assert_json_snapshot!(sample_commands());
 }
 
-/// The wire name of a command. The match has no wildcard, so a new variant does not compile
-/// until it is named here, and `every_command_is_pinned` then asks for a sample of it.
-fn command_name(cmd: &Command) -> &'static str {
-    match cmd {
-        Command::Next => "next",
-        Command::Prev => "prev",
-        Command::NextItem => "next_item",
-        Command::PrevItem => "prev_item",
-        Command::GoTo { .. } => "go_to",
-        Command::GoToItemNumber { .. } => "go_to_item_number",
-        Command::GoToSlide { .. } => "go_to_slide",
-        Command::SetOverlay { .. } => "set_overlay",
-        Command::ToggleBlack => "toggle_black",
-        Command::ShowNow { .. } => "show_now",
-        Command::AddSong { .. } => "add_song",
-        Command::AddText { .. } => "add_text",
-        Command::AddImage { .. } => "add_image",
-        Command::AddBlank { .. } => "add_blank",
-        Command::RemoveItem { .. } => "remove_item",
-        Command::MoveItem { .. } => "move_item",
-        Command::UndoRemove => "undo_remove",
-        Command::NewSet { .. } => "new_set",
-        Command::DateSet { .. } => "date_set",
-        Command::CopySet { .. } => "copy_set",
-        Command::ActivateSet { .. } => "activate_set",
-        Command::RenameSet { .. } => "rename_set",
-        Command::DeleteSet { .. } => "delete_set",
-        Command::UndoDeleteSet => "undo_delete_set",
-        Command::KeepSetVersion { .. } => "keep_set_version",
-        Command::SetEndOfItem { .. } => "set_end_of_item",
-        Command::SetScreenProfile { .. } => "set_screen_profile",
-        Command::Calibrate { .. } => "calibrate",
-        Command::DeleteSong { .. } => "delete_song",
-        Command::NameChurch { .. } => "name_church",
-        Command::UseChurch { .. } => "use_church",
-        Command::SetLogo { .. } => "set_logo",
-        Command::UndoRemoveLogo => "undo_remove_logo",
-        Command::DisplayPower { .. } => "display_power",
-    }
+/// Every `Command` variant's wire name, read from the type itself: serde's error for an unknown
+/// tag lists all variants. A new variant therefore fails `every_command_is_pinned` until it has
+/// a sample.
+fn command_variants() -> std::collections::BTreeSet<String> {
+    let error = serde_json::from_str::<Command>(r#"{"cmd":"no_such_command"}"#).unwrap_err().to_string();
+    let (_, expected) = error.split_once("expected one of").unwrap_or_else(|| panic!("{error}"));
+    expected.split('`').skip(1).step_by(2).map(str::to_owned).collect()
 }
-
-/// Number of arms in `command_name`; raise it together with a new arm.
-const COMMAND_VARIANTS: usize = 34;
 
 #[test]
 fn every_command_is_pinned() {
@@ -518,14 +489,14 @@ fn every_command_is_pinned() {
         ClientMsg::Cmd { cmd, .. } => Some(cmd),
         _ => None,
     });
-    let pinned: Vec<Command> = in_envelopes.chain(sample_commands()).collect();
-    for cmd in &pinned {
-        // The name in `command_name` is the one on the wire.
-        let json = serde_json::to_value(cmd).unwrap();
-        assert_eq!(json["cmd"], command_name(cmd), "{cmd:?}");
-    }
-    let names: std::collections::BTreeSet<&str> = pinned.iter().map(command_name).collect();
-    assert_eq!(names.len(), COMMAND_VARIANTS, "a command has no sample: {names:?}");
+    let pinned: std::collections::BTreeSet<String> = in_envelopes
+        .chain(sample_commands())
+        .map(|cmd| serde_json::to_value(cmd).unwrap()["cmd"].as_str().unwrap().to_owned())
+        .collect();
+    let variants = command_variants();
+    assert!(variants.len() > 30, "could not read the variants: {variants:?}");
+    let missing: Vec<&String> = variants.difference(&pinned).collect();
+    assert!(missing.is_empty(), "commands without a sample: {missing:?}");
 }
 
 /// Every value of the small enums the remote words or acts on: a renamed value would make an old

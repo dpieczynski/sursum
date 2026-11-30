@@ -223,7 +223,7 @@ top. The remote reloads at once in both cases.
   `getrandom`; CI builds it for both targets.
 - `insta` JSON snapshots of every message, every `Command` and `CmdOutcome` variant, both
   snapshots, the REST DTOs and every value of the codes the remote words guard the wire format
-  (`crates/sursum-protocol/tests/wire.rs`; a new `Command` variant does not compile there until
-  it has a sample): after an update, a screen may still run old code until it reloads, so field
+  (`crates/sursum-protocol/tests/wire.rs`; a new `Command` variant fails a test there until it
+  has a sample): after an update, a screen may still run old code until it reloads, so field
   renames must be deliberate.
 - The pseudo-code above is abridged; the Rust structs are authoritative.
