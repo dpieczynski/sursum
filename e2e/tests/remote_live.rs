@@ -114,6 +114,20 @@ async fn the_msza_view_fits_phones_and_tablets() -> anyhow::Result<()> {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn looking_ahead_in_the_running_order_is_not_undone_by_other_changes() -> anyhow::Result<()> {
     with_remote(360, 800, async |server, _, remote| {
+        // The page brings the live row into view one frame after it renders it
+        // (`scroll::reveal_after_render`); scrolling before that frame would be undone by it, not
+        // by a change. Wait for the live row, then let two frames pass.
+        remote
+            .execute_async(
+                "const done = arguments[arguments.length - 1];
+                 const settle = () => document.querySelector('[data-testid=live-set] .set-row:is(.live, .covered)')
+                     ? requestAnimationFrame(() => requestAnimationFrame(() => done(true)))
+                     : setTimeout(settle, 50);
+                 settle();",
+                Vec::new(),
+            )
+            .await
+            .context("the live row never appeared")?;
         // Scroll the running order to its end, as an organist looking ahead would.
         let scrolled = number(
             remote,

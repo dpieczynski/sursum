@@ -1,6 +1,6 @@
 ---
 source: crates/sursum-protocol/tests/wire.rs
-expression: messages
+expression: sample_client_messages()
 ---
 [
   {
@@ -8,6 +8,13 @@ expression: messages
     "protocol": 2,
     "role": "remote",
     "client_id": "c1",
+    "build_id": "b"
+  },
+  {
+    "t": "hello",
+    "protocol": 2,
+    "role": "screen",
+    "client_id": "screen-1",
     "build_id": "b"
   },
   {

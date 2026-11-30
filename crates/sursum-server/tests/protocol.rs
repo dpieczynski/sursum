@@ -398,6 +398,24 @@ async fn show_now_goes_to_a_song_already_in_the_set_or_inserts_it_after_the_live
     server.stop().await.unwrap();
 }
 
+/// The first remote state that satisfies `wanted`, skipping older ones. Snapshots that were
+/// already on the way count as older: e.g. the display power task reports its state shortly
+/// after the server starts, so under load that snapshot can arrive after a test's own action.
+async fn remote_state_where(
+    socket: &mut Socket,
+    wanted: impl Fn(&sursum_protocol::RemoteState) -> bool,
+) -> sursum_protocol::RemoteState {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = tokio::time::timeout_at(deadline, next_remote_state(socket))
+            .await
+            .expect("no remote state as wanted arrived");
+        if wanted(&state) {
+            return state;
+        }
+    }
+}
+
 /// The newest remote state that arrived (waits for at least one).
 async fn last_remote_state(socket: &mut Socket) -> sursum_protocol::RemoteState {
     let mut state = next_remote_state(socket).await;
@@ -514,7 +532,8 @@ async fn zip_upload_imports_songs_and_sets_into_the_running_library() {
     )
     .unwrap();
     assert_eq!((report.inserted, report.failed, report.sets), (2, 1, 1), "{report:?}");
-    let state = next_remote_state(&mut remote).await;
+    // Waits for the snapshot after the import, not one that was already on the way.
+    let state = remote_state_where(&mut remote, |state| state.sets.len() > 1).await;
     assert!(
         state.sets.iter().any(|set| set.name == "Syntetyczna niedziela" && set.items == 3),
         "{:?}",

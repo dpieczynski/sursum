@@ -1,0 +1,89 @@
+---
+source: crates/sursum-protocol/tests/wire.rs
+expression: sample_commands()
+---
+[
+  {
+    "cmd": "prev"
+  },
+  {
+    "cmd": "next_item"
+  },
+  {
+    "cmd": "prev_item"
+  },
+  {
+    "cmd": "go_to_item_number",
+    "number": 3
+  },
+  {
+    "cmd": "go_to_slide",
+    "slide_index": 2
+  },
+  {
+    "cmd": "toggle_black"
+  },
+  {
+    "cmd": "show_now",
+    "song_id": "song-1"
+  },
+  {
+    "cmd": "add_song",
+    "song_id": "song-1"
+  },
+  {
+    "cmd": "add_text",
+    "title": "Ogłoszenia",
+    "text": "Pierwsza strona\n\nDruga strona"
+  },
+  {
+    "cmd": "add_image",
+    "title": "Plakat",
+    "asset_id": "0f0f.png"
+  },
+  {
+    "cmd": "add_blank",
+    "title": "Kazanie"
+  },
+  {
+    "cmd": "remove_item",
+    "item_id": "item-2"
+  },
+  {
+    "cmd": "move_item",
+    "item_id": "item-2",
+    "to_index": 0
+  },
+  {
+    "cmd": "undo_remove"
+  },
+  {
+    "cmd": "new_set",
+    "name": "Niedziela",
+    "date": "2026-11-29"
+  },
+  {
+    "cmd": "activate_set",
+    "set_id": "set"
+  },
+  {
+    "cmd": "delete_song",
+    "song_id": "song-1"
+  },
+  {
+    "cmd": "set_logo",
+    "asset_id": "0f0f.png"
+  },
+  {
+    "cmd": "set_logo",
+    "asset_id": null
+  },
+  {
+    "cmd": "display_power",
+    "action": "on"
+  },
+  {
+    "cmd": "display_power",
+    "action": "standby"
+  }
+]

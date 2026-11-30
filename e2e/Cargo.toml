@@ -20,5 +20,8 @@ tokio-tungstenite.workspace = true
 futures-util.workspace = true
 image.workspace = true
 
+[dev-dependencies]
+zip.workspace = true
+
 [lints]
 workspace = true

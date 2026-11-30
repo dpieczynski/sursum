@@ -121,7 +121,9 @@ impl SearchIndex {
         self.entries.is_empty()
     }
 
-    /// The best matches, best first. Ties are broken by shorter, then alphabetical, title.
+    /// The best matches, best first. Ties are broken by shorter, then alphabetical, title, and
+    /// last by song id, so equal titles (two imports of one hymn) keep one order whatever the
+    /// index order is.
     pub fn query(&self, query: &str, limit: usize) -> Vec<SearchHit> {
         let query = normalize(query);
         if query.is_empty() {
@@ -134,7 +136,11 @@ impl SearchIndex {
             .filter_map(|entry| rank(entry, &query, &words).map(|rank| (rank, entry)))
             .collect();
         hits.sort_by(|(rank_a, a), (rank_b, b)| {
-            rank_b.cmp(rank_a).then(a.title.len().cmp(&b.title.len())).then_with(|| a.title.cmp(&b.title))
+            rank_b
+                .cmp(rank_a)
+                .then(a.title.len().cmp(&b.title.len()))
+                .then_with(|| a.title.cmp(&b.title))
+                .then_with(|| a.song_id.cmp(&b.song_id))
         });
         hits.into_iter()
             .take(limit)
@@ -177,13 +183,22 @@ fn rank(entry: &Entry, query: &str, words: &[&str]) -> Option<Rank> {
     if entry.text.contains(query) {
         return Some(Rank::Phrase);
     }
-    let everything = [entry.titles.join(" "), entry.text.clone()].join(" ");
-    all_words_prefix(&everything, words).then_some(Rank::AllWords)
+    let everything = entry.titles.iter().chain(std::iter::once(&entry.text)).map(String::as_str);
+    words
+        .iter()
+        .all(|word| everything.clone().any(|text| has_word_prefix(text, word)))
+        .then_some(Rank::AllWords)
 }
 
 /// True if every query word is the beginning of some word in `text`.
 fn all_words_prefix(text: &str, words: &[&str]) -> bool {
-    words.iter().all(|word| text.split(' ').any(|candidate| candidate.starts_with(word)))
+    words.iter().all(|word| has_word_prefix(text, word))
+}
+
+/// True if `word` is the beginning of some word in the normalized `text`. Borrows only: this
+/// runs for every song on every keystroke (the all-words fallback).
+fn has_word_prefix(text: &str, word: &str) -> bool {
+    text.split(' ').any(|candidate| candidate.starts_with(word))
 }
 
 #[cfg(test)]
@@ -291,6 +306,23 @@ mod tests {
     }
 
     #[test]
+    fn all_words_may_come_from_title_and_lyrics_together() {
+        let hits = library().query("laska poranne", 10);
+        assert_eq!(ids(&hits), ["laska"]);
+        assert_eq!(hits[0].rank, Rank::AllWords);
+    }
+
+    #[test]
+    fn equal_titles_keep_one_order_whatever_the_index_order() {
+        let a = song("b-second", "Te Deum", None, &["Ciebie, Boga, wysławiamy"]);
+        let b = song("a-first", "Te Deum", None, &["Ciebie, Boga, wysławiamy"]);
+        let forward = SearchIndex::build([&a, &b]).query("te deum", 10);
+        let backward = SearchIndex::build([&b, &a]).query("te deum", 10);
+        assert_eq!(ids(&forward), ["a-first", "b-second"]);
+        assert_eq!(forward, backward);
+    }
+
+    #[test]
     fn upsert_and_remove() {
         let mut index = library();
         index.upsert(&song("laska", "Inny tytuł", None, &["inny tekst"]));
@@ -299,13 +331,11 @@ mod tests {
         assert_eq!(index.len(), 3);
     }
 
-    /// Run with `cargo test --release -p sursum-core search_speed -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "timing, run manually in release mode"]
-    fn search_speed_with_5000_songs() {
+    /// 5000 synthetic songs of 40 lines each, numbered 0..5000, from a small vocabulary.
+    fn synthetic_library() -> Vec<Song> {
         let words =
             ["łaska", "zorze", "Pan", "chwała", "święty", "niebo", "ziemia", "serce", "Boże", "miłość"];
-        let songs: Vec<Song> = (0..5000)
+        (0..5000)
             .map(|n| {
                 let lines: Vec<String> = (0..40)
                     .map(|line| {
@@ -318,14 +348,34 @@ mod tests {
                 let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
                 song(&format!("s{n}"), &format!("Pieśń {n}"), Some(&n.to_string()), &lines)
             })
-            .collect();
-        let index = SearchIndex::build(&songs);
-        let start = std::time::Instant::now();
+            .collect()
+    }
+
+    /// Measures every rank path, including the all-words fallback that every song reaches for a
+    /// query that matches nothing. M2's target is p95 < 30 ms; record the number in the roadmap.
+    ///
+    /// Run with `cargo test --release -p sursum-core search_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing, run manually in release mode"]
+    fn search_speed_with_5000_songs() {
+        let index = SearchIndex::build(&synthetic_library());
+        let queries = ["12", "pieśń 4", "chwała niebo", "niebo pan chw", "serce zast", "xyz"];
         let rounds = 50;
-        for _ in 0..rounds {
-            std::hint::black_box(index.query("chwała niebo", 20));
+        let mut times = Vec::new();
+        for query in queries {
+            let mut total = std::time::Duration::ZERO;
+            for _ in 0..rounds {
+                let start = std::time::Instant::now();
+                std::hint::black_box(index.query(query, 20));
+                total += start.elapsed();
+                times.push(start.elapsed());
+            }
+            println!("{query:>14}: {:?}", total / rounds);
         }
-        println!("5000 songs: {:?} per query", start.elapsed() / rounds);
+        times.sort();
+        let p95 = times[times.len() * 95 / 100];
+        let mean = times.iter().sum::<std::time::Duration>() / times.len() as u32;
+        println!("5000 songs: mean {mean:?}, p95 {p95:?}, max {:?} per query", times.last().unwrap());
     }
 
     #[test]

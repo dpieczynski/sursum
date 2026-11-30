@@ -33,6 +33,9 @@ pub struct Server {
     data_dir: tempfile::TempDir,
     extra_args: Vec<String>,
     child: Option<Child>,
+    /// The `NOTIFY_SOCKET` the test listens on while playing systemd ([`Server::start_supervised`]).
+    #[cfg(unix)]
+    notify_socket: Option<std::os::unix::net::UnixDatagram>,
 }
 
 /// How remotes get in on a test server.
@@ -73,6 +76,18 @@ impl Server {
         Self::start_prepared(&[], None, Access::Library).await
     }
 
+    /// Starts a server that believes a service manager restarts it (`NOTIFY_SOCKET`, as under
+    /// the device's systemd unit), so it accepts a backup restore. The test plays that manager:
+    /// after [`Server::wait_for_exit`] it calls [`Server::restart`].
+    #[cfg(unix)]
+    pub async fn start_supervised() -> anyhow::Result<Server> {
+        let mut server = Self::start_prepared(&[], Some("transition_ms = 0\n"), Access::Open).await?;
+        let path = server.data_dir().join("notify.sock");
+        server.notify_socket = Some(std::os::unix::net::UnixDatagram::bind(&path)?);
+        server.restart().await?;
+        Ok(server)
+    }
+
     /// Starts a server as freshly installed: no PIN, so the first remote must set one.
     pub async fn start_new_device() -> anyhow::Result<Server> {
         Self::start_prepared(&[], Some("transition_ms = 0\n"), Access::NewDevice).await
@@ -103,8 +118,14 @@ impl Server {
             anyhow::ensure!(status.success(), "set-pin failed");
         }
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-        let mut server =
-            Server { addr: SocketAddr::from(([127, 0, 0, 1], port)), data_dir, extra_args, child: None };
+        let mut server = Server {
+            addr: SocketAddr::from(([127, 0, 0, 1], port)),
+            data_dir,
+            extra_args,
+            child: None,
+            #[cfg(unix)]
+            notify_socket: None,
+        };
         server.spawn(&[]).await?;
         Ok(server)
     }
@@ -140,17 +161,22 @@ impl Server {
     }
 
     async fn spawn(&mut self, more_args: &[&str]) -> anyhow::Result<()> {
-        let child = Process::new(server_binary())
+        let mut process = Process::new(server_binary());
+        process
             .arg("--data-dir")
             .arg(self.data_dir.path())
             .arg("--listen")
             .arg(self.addr.to_string())
             .args(&self.extra_args)
             .args(more_args)
+            .env_remove("NOTIFY_SOCKET")
             .stdout(Stdio::null())
-            .stderr(std::fs::File::create(self.log_path())?)
-            .spawn()
-            .with_context(|| format!("starting {}", server_binary().display()))?;
+            .stderr(std::fs::File::create(self.log_path())?);
+        #[cfg(unix)]
+        if self.notify_socket.is_some() {
+            process.env("NOTIFY_SOCKET", self.data_dir.path().join("notify.sock"));
+        }
+        let child = process.spawn().with_context(|| format!("starting {}", server_binary().display()))?;
         self.child = Some(child);
         let listening = wait_until(Duration::from_secs(10), || async {
             tokio::net::TcpStream::connect(self.addr).await.is_ok()
@@ -160,6 +186,25 @@ impl Server {
             let log = std::fs::read_to_string(self.log_path()).unwrap_or_default();
             format!("the server did not start; its log:\n{log}")
         })
+    }
+
+    /// Waits until the process exits by itself and successfully (e.g. to restore a staged
+    /// backup); a failed exit is an error with the server's log.
+    pub async fn wait_for_exit(&mut self, timeout: Duration) -> anyhow::Result<()> {
+        let child = self.child.as_mut().context("the server is not running")?;
+        let start = Instant::now();
+        while start.elapsed() < timeout {
+            if let Some(status) = child.try_wait()? {
+                self.child = None;
+                if !status.success() {
+                    let log = std::fs::read_to_string(self.log_path()).unwrap_or_default();
+                    bail!("the server exited with {status}; its log:\n{log}");
+                }
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        bail!("the server still runs after {timeout:?}")
     }
 
     /// Server output (stderr), kept in the data directory for diagnosing failures.
@@ -251,9 +296,34 @@ impl Server {
         }
     }
 
+    /// The library as a `.sursum` file, as "Zapisz plik" downloads it.
+    pub async fn export_library(&self) -> anyhow::Result<Vec<u8>> {
+        self.request_bytes("GET /api/library/export", &[]).await
+    }
+
+    /// A whole-device backup (`.sursum-backup`), as "Pobierz kopię" downloads it.
+    pub async fn download_backup(&self) -> anyhow::Result<Vec<u8>> {
+        self.request_bytes("GET /api/backup", &[]).await
+    }
+
+    /// Titles of the songs a search finds (`GET /api/songs`), to check the library from outside.
+    pub async fn song_titles(&self, query: &str) -> anyhow::Result<Vec<String>> {
+        let query: String = query
+            .bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
+                _ => format!("%{byte:02X}"),
+            })
+            .collect();
+        let response = self.http("GET", &format!("/api/songs?q={query}"), None, "").await?;
+        let songs: Vec<sursum_protocol::SongSummary> =
+            serde_json::from_str(body_of(&response)).with_context(|| format!("no results: {response}"))?;
+        Ok(songs.into_iter().map(|song| song.title).collect())
+    }
+
     /// Carries this server's library to `other` like a `.sursum` file (export, then merge).
     pub async fn send_library_to(&self, other: &Server) -> anyhow::Result<sursum_protocol::MergeReport> {
-        let file = self.request_bytes("GET /api/library/export", &[]).await?;
+        let file = self.export_library().await?;
         let response = other.request_bytes("POST /api/library/merge", &file).await?;
         Ok(serde_json::from_slice(&response)?)
     }
@@ -554,6 +624,27 @@ pub async fn click_until_shown(driver: &WebDriver, button: By, shown: By) -> any
         }
     }
     bail!("{shown:?} did not appear after three clicks on {button:?}")
+}
+
+/// Chooses a file in the `<input type=file>` matching `selector` as if the operator had picked
+/// it: the browsers run in containers that cannot see the test's files, so the bytes travel in
+/// the script and become a `File` set on the input, followed by the `change` event the remote
+/// listens to.
+pub async fn choose_file(driver: &WebDriver, selector: &str, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let script = r#"
+        const [selector, name, bytes] = arguments;
+        const input = document.querySelector(selector);
+        if (!input) { return false; }
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([new Uint8Array(bytes)], name));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    "#;
+    let args = vec![serde_json::json!(selector), serde_json::json!(name), serde_json::json!(bytes)];
+    let chosen = driver.execute(script, args).await?.json().as_bool() == Some(true);
+    anyhow::ensure!(chosen, "no file input {selector}");
+    Ok(())
 }
 
 /// The body of an HTTP response.
