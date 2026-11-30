@@ -1264,17 +1264,19 @@ impl AppState {
             end_of_item: self.end_of_item,
             logo: self.logo.as_ref(),
         };
+        let next = self.program.peek_next(&context);
         RemoteState {
             rev: self.rev,
             program: self.screen_state(),
-            next: self.program.peek_next(&context).as_ref().map(live_slide),
+            next: next.as_ref().map(live_slide),
             active_set: self.sets.active().map(|set| self.set_view(set)),
             sets: self.sets.summaries(&self.set_reviews),
             can_undo: self.sets.can_undo(),
             display_power: self.display_power.clone(),
             screen_profile: self.profile.clone(),
             screen_connected: self.screen_connected,
-            next_step: self.program.next_step(&context),
+            next_step: self.program.step_to(next.as_ref()),
+            steps: self.program.available_steps(&context),
             end_of_item: self.end_of_item,
             songs_to_review: u32::try_from(self.reviews.len()).unwrap_or(u32::MAX),
             church: self
@@ -1531,6 +1533,11 @@ mod tests {
         state.sets.active_id().cloned().unwrap()
     }
 
+    /// The id of the active set's item at 1-based `number`.
+    fn item_number(state: &AppState, number: usize) -> ItemId {
+        state.sets.active().unwrap().items[number - 1].id.clone()
+    }
+
     /// Everything a remote, the screen, the program and the next start would see.
     #[derive(Debug, PartialEq)]
     struct Everything {
@@ -1569,7 +1576,9 @@ mod tests {
         applied(&mut state, &Command::DeleteSet { set_id: doomed });
         applied(&mut state, &Command::Next);
         // The second song leaves the set (undo can bring it back), so "show now" inserts it.
-        applied(&mut state, &Command::RemoveItem { item_id: ItemId::from("demo-item-2") });
+        let (first, third) = (item_number(&state, 1), item_number(&state, 3));
+        let second = item_number(&state, 2);
+        applied(&mut state, &Command::RemoveItem { item_id: second });
         let removed_song = state.songs.keys().find(|id| state.occurrence_of(id, None).is_none()).cloned();
         let picture = crate::assets::store(dir.path(), b"\x89PNG\r\n\x1a\nsynthetic").unwrap();
         let version = state.database.set_heads(&demo).unwrap().current().unwrap().id().as_str().to_owned();
@@ -1583,8 +1592,8 @@ mod tests {
             Command::AddImage { title: String::new(), asset_id: picture },
             Command::AddBlank { title: String::new() },
             // The live item: the program must not move its place for "next" either.
-            Command::RemoveItem { item_id: ItemId::from("demo-item-1") },
-            Command::MoveItem { item_id: ItemId::from("demo-item-3"), to_index: 0 },
+            Command::RemoveItem { item_id: first },
+            Command::MoveItem { item_id: third, to_index: 0 },
             Command::UndoRemove,
             Command::NewSet { name: "Niedziela".into(), date: Some("2026-11-29".into()) },
             Command::DateSet { set_id: demo.clone(), date: Some("2026-11-29".into()) },

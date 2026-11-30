@@ -45,8 +45,11 @@ pub fn fit_to_scene(profile: &ScreenProfile) -> ScreenProfile {
 /// The safe area: the stage minus the overscan margins.
 pub fn safe_area(profile: &ScreenProfile) -> Result<Rect, LayoutError> {
     let insets = profile.safe_area;
-    let width = SCENE_WIDTH.checked_sub(insets.left + insets.right).filter(|w| *w > 0);
-    let height = SCENE_HEIGHT.checked_sub(insets.top + insets.bottom).filter(|h| *h > 0);
+    let inner = |scene: u32, start: u32, end: u32| {
+        start.checked_add(end).and_then(|margins| scene.checked_sub(margins)).filter(|size| *size > 0)
+    };
+    let width = inner(SCENE_WIDTH, insets.left, insets.right);
+    let height = inner(SCENE_HEIGHT, insets.top, insets.bottom);
     match (width, height) {
         (Some(width), Some(height)) => Ok(Rect::new(insets.left, insets.top, width, height)),
         _ => Err(LayoutError::SafeAreaEmpty),
@@ -233,6 +236,10 @@ mod tests {
     #[test]
     fn absurd_margins_are_an_error() {
         assert_eq!(content_region(&profile(960, &[])), Err(LayoutError::SafeAreaEmpty));
+        let overflowing = profile(u32::MAX, &[Rect::new(u32::MAX, u32::MAX, u32::MAX, 1)]);
+        assert_eq!(content_region(&overflowing), Err(LayoutError::SafeAreaEmpty), "no overflow on the sum");
+        let far = Rect::new(u32::MAX - 1, 0, 10, 10);
+        assert_eq!((far.right(), far.bottom()), (u32::MAX, 10), "edges saturate");
     }
 
     #[test]
