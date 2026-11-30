@@ -370,6 +370,11 @@ expression: messages
       },
       "screen_connected": true,
       "next_step": "gap",
+      "steps": {
+        "prev": true,
+        "prev_item": false,
+        "next_item": true
+      },
       "end_of_item": "gap",
       "songs_to_review": 2,
       "church": {
