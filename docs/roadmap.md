@@ -157,21 +157,25 @@ below, and the docs they found wrong were corrected the same day. Decided with t
 church devices have no reliable clock (no RTC battery, no time server), and a dead WPE web
 process should be back in about 10 s instead of 15.5 s.
 
-- [ ] A. The program position survives a restart after the active set was switched while a
+- [x] A. The program position survives a restart after the active set was switched while a
   slide of the old set was live (`save_program` stored the active set); the screen shows black,
-  not the old slide, when a snapshot has nothing live
-- [ ] B. The remote never panics when a view closes during a debounce or a request (disposed
+  not the old slide, when a snapshot has nothing live (#39)
+- [x] B. The remote never panics when a view closes during a debounce or a request (disposed
   `StoredValue`s in `spawn_local`); `Stage` no longer leaks its resize-observer callback; a transition
-  overtaken during its first frame gives up; the client's timers use `performance.now()`
-- [ ] C. Set changes are written before they are applied, and a failed write is refused as
-  `storage_failed` instead of reported as done
-- [ ] D. Nothing orders or expires by the wall clock: backups rotate by sequence number, not by
-  their timestamp (after a clock step back, pruning deleted the newest); an ADR records that the
-  device has no reliable clock
-- [ ] E. A WebSocket send that cannot complete ends the session (so the screen guard acts); the
-  server stops gracefully on SIGTERM; a backup restore waits for no update and holds its lock
-  until the restart; an interrupted system-update upload leaves nothing behind; the screen
-  guard's grace is about 10 s
+  overtaken during its first frame gives up; the client's timers use `performance.now()`; a
+  preview unmounted while fonts load caches no font size (#40)
+- [x] C. Set changes are written before they are applied, and a failed write is refused as
+  `storage_failed` instead of reported as done; a device whose last set was deleted starts again
+  (it could not before) (#35)
+- [x] D. Nothing orders or expires by the wall clock: backups rotate by sequence number, not by
+  their timestamp (after a clock step back, pruning deleted the newest); fresh uploads are kept
+  from the clean-up by the monotonic clock; ADR 0030 records that the device has no reliable
+  clock (#37)
+- [x] E. A WebSocket send that cannot complete ends the session (so the screen guard acts); the
+  server stops gracefully on SIGTERM; a backup restore is refused while an update installs or is
+  on trial, and the maintenance lock is held until the work and the restart are done; an
+  interrupted system-update upload leaves nothing behind; the screen guard's grace is 11 s (a
+  working screen may take 10.25 s to reconnect) (#38)
 - [x] F. Editor and OpenSong edge cases: no warning for a `||` line, `---` in plain text is an
   optional break, an empty first `<title>`/`<lyrics>` does not hide the second, empty sections,
   decoding warnings for set files, real calendar dates in `is_set_date`
@@ -179,13 +183,20 @@ process should be back in about 10 s instead of 15.5 s.
   deck (ADR 0005), the remote's previous/next item from the server rather than worked out in the
   browser (hard rule 1)
 - [x] H. Pictures from `.sursum` files and device backups are checked before they are written; a
-  non-ASCII `Host` header is refused
+  non-ASCII `Host` or `Origin` header is refused (#42)
 - [x] I. Polish texts outside `Msg` moved into it; the desktop program logs a failed window; the
   update sheet cannot stay locked when the status names no version
 - [x] J. Tests: snapshots of every `Command` and the editor/device DTOs; e2e with two browser
   remotes and the upload flows; the WPE pass of `just e2e` runs only the screen suites; search
   measured on the Pi without the per-song allocations (built 2026-11-30: measured on the laptop,
   see M2; the Pi measurement stays open there)
+- Also fixed on the way: `curve25519-dalek` 5.1.0 for RUSTSEC-2026-0620 (#41; our builds never
+  used the affected AVX-512 backend), and two flaky tests (the OpenSong ZIP import test raced a
+  display-power snapshot; the look-ahead test on WebKitGTK raced the first scroll to the live row)
+- [ ] Follow-up: CI's WebKitGTK pass failed
+  `a_pedal_key_can_be_learned_and_page_keys_work_even_while_typing` twice on one head of #44 and
+  never locally; if it comes back, make the click on "Naucz" wait until the key panel has stopped
+  scrolling
 
 ### Before the first Sunday
 
