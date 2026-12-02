@@ -35,7 +35,7 @@ way to run the screen (ADR 0023).
   `KIOSK_APP=` in `/var/lib/sursum/kiosk.env` overrides it per device without a new image. The
   engine is WPE WebKit's MiniBrowser on the DRM platform, no compositor (ADR 0027), from our trixie
   rebuild of Debian's 2.54 source package (`.github/workflows/wpewebkit.yml`; `just wpe-debs`
-  fetches it for `just image`). Debian's package does not declare everything it needs at run time,
+  fetches the release pinned in `image/wpewebkit.sha256` for `just image`). Debian's package does not declare everything it needs at run time,
   so the layer names `libwpebackend-fdo-1.0-1`, `bubblewrap`, `xdg-dbus-proxy` and `libgles2` and
   checks them at build time. The kiosk unit may reach localhost only (`IPAddressAllow=localhost`,
   `IPAddressDeny=any`) and starts the browser only once `/healthz` answers

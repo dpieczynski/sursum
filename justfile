@@ -3,6 +3,9 @@
 
 export SURSUM_BUILD_ID := `git describe --always --dirty 2>/dev/null || echo dev`
 
+# Chromium end-to-end tests at a time (`just e2e`).
+e2e_threads := env("SURSUM_E2E_THREADS", "4")
+
 # List recipes.
 default:
     @just --list
@@ -89,9 +92,13 @@ test-wasm:
 # (`screen`, `remote`) with the screen on WPE WebKit (MiniBrowser, ADR 0015), then the remote suites
 # on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit). The other suites
 # put their screen on Chromium or have none, so a WPE pass would only repeat the first.
+# The Chromium pass runs `SURSUM_E2E_THREADS` tests at a time (default 4, the CI runner's cores):
+# chromedriver takes many sessions, and each test has its own server and data. The WPE pass stays
+# serial (WPEWebDriver allows one session), and so does the WebKitGTK pass (its driver loses
+# clicks under load; `click_until_shown`).
 e2e: build-web
     cargo build -p sursum-server --features e2e-hooks
-    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads=1
+    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
     SURSUM_E2E_BROWSER=wpe cargo test -p sursum-e2e --test screen --test remote -- --ignored --test-threads=1
     SURSUM_E2E_BROWSER=chromium SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
         --test remote --test remote_live --test remote_sets --test remote_library --test remote_files \
@@ -144,26 +151,27 @@ update-keys:
     @test -n "${SURSUM_BUNDLE_KEY:-}" || { echo "set SURSUM_BUNDLE_KEY (public update key, see docs/releasing.md)" >&2; exit 1; }
     @test -f "${SURSUM_BUNDLE_SIGNING_KEY:-}" || { echo "set SURSUM_BUNDLE_SIGNING_KEY (path of the secret key file)" >&2; exit 1; }
 
-# The rebuilt WPE WebKit packages the image installs (ADR 0027): the `wpewebkit-debs` artifact of a
-# successful run of .github/workflows/wpewebkit.yml, into target/wpe-debs. By default the latest
-# run on main started by a push or by hand: a pull request's run (a fork's branch may be called
-# main too) must never reach a release, which signs whatever this fetches. `just wpe-debs any`
-# takes the latest successful run of any branch (trial images, which a throwaway key signs);
-# `just wpe-debs <run id>` takes that run.
-wpe-debs from="main":
+# The rebuilt WPE WebKit packages the image installs (ADR 0027), into target/wpe-debs: the assets
+# of the GitHub release that image/wpewebkit.sha256 names, each checked against the SHA-256 sum
+# committed there (ADR 0027 amendment of 2026-12-02), so every image and release installs exactly
+# the reviewed build. `just wpe-debs <run id>` takes that run's `wpewebkit-debs` artifact instead,
+# unchecked, to try a new build in a local trial image only.
+wpe-debs from="pinned":
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{from}}" in
-        main) pick='select(.headBranch == "main" and (.event == "push" or .event == "workflow_dispatch"))' ;;
-        any) pick='.' ;;
-        *[!0-9]* | "") echo "wpe-debs: main, any or a run id, not '{{from}}'" >&2; exit 1 ;;
-        *) pick="select(.databaseId == {{from}})" ;;
-    esac
-    run=$(gh run list --workflow wpewebkit.yml --status success --limit 100 \
-        --json databaseId,headBranch,event --jq "[.[] | $pick][0].databaseId // empty")
-    test -n "$run" || { echo "no successful wpewebkit.yml run for '{{from}}'" >&2; exit 1; }
     rm -rf target/wpe-debs
-    gh run download "$run" --name wpewebkit-debs --dir target/wpe-debs
+    case "{{from}}" in
+        pinned)
+            pin=image/wpewebkit.sha256
+            tag=$(sed -n 's/^# release: //p' "$pin")
+            test -n "$tag" || { echo "no '# release:' line in $pin" >&2; exit 1; }
+            patterns=()
+            while read -r _ name; do patterns+=(--pattern "$name"); done < <(grep -v '^#' "$pin")
+            gh release download "$tag" --dir target/wpe-debs "${patterns[@]}"
+            grep -v '^#' "$pin" | (cd target/wpe-debs && sha256sum --check --strict) ;;
+        *[!0-9]* | "") echo "wpe-debs: no argument or a run id, not '{{from}}'" >&2; exit 1 ;;
+        *) gh run download "{{from}}" --name wpewebkit-debs --dir target/wpe-debs ;;
+    esac
     ls target/wpe-debs
 
 # Device image for a Raspberry Pi 5 (ADR 0013, image/) with this checkout's server in its

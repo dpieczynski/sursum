@@ -91,10 +91,13 @@ below comes before new features. Order: CI image build, one update path, engine 
 - [ ] After the switch: ~~the WebDriver screen tests on WPE 2.54 with MiniBrowser instead of 2.48
   through cog~~ (done 2026-11-25: headless MiniBrowser from Debian forky's 2.54.3-1, the same
   source as the device's rebuild, in its own image `e2e/wpe.Containerfile`; cog removed; the
-  screen tests now run at 1920×1080; ADR 0015 amendment); still open: keep the rebuilt packages
-  somewhere durable, ideally a release asset whose SHA-256 `just wpe-debs` checks (a release
-  takes main's build only; each artifact expires after 90 days, so run `wpewebkit.yml` on main
-  before then) and rebuild when sid has a new version; ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
+  screen tests now run at 1920×1080; ADR 0015 amendment); keeping the rebuilt packages durably
+  is built (2026-12-02, ADR 0027 amendment): `wpewebkit.yml` publishes each build on main as a
+  pre-release `wpewebkit-<version>`, and `image/wpewebkit.sha256` pins its tag and SHA-256 sums,
+  which `just wpe-debs` (image.yml, release.yml) checks ⚠ until the maintainer publishes the
+  pinned build once (`wpewebkit.yml` by hand on main with `run_id` 45705951325, whose artifact
+  expires about 2027-02-23) and `just wpe-debs` succeeds; still open: rebuild when sid has a new
+  version; ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
   dead web process (15.5 s of black or logo on the Pi)~~ (done 2026-11-29: 11 s by default, the
   smallest whole second above a screen's longest reconnect)
 - [x] Smaller findings of the audit (2026-11-20): `ImageFit` and `Deck.background` removed
@@ -206,7 +209,8 @@ display power (CEC or PJLink) and the screen's real resolution in both churches 
 pillar zone and the last pew (M4); a full service with the pedal on the parish tablet,
 including the on-screen keyboard (M5) and the Android launcher's checklist (A1, on branch
 `spike/android-shell`); power cuts, late display and HDMI replug on the real displays (M4); the
-diagnostic boot and `just try` run once; the rebuilt WPE packages kept durably (S1); the Windows
+diagnostic boot and `just try` run once; the rebuilt WPE packages published once as the pinned
+release (S1, ⚠ one manual run of `wpewebkit.yml`); the Windows
 first run and Defender (D1); and the setup itself: two devices and a spare card, router
 reservations, a clean start (PIN, church, OpenSong import, calibration, logo) and one `.sursum`
 round trip between both devices and the Windows program.

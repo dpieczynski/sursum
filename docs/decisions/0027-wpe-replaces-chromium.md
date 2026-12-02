@@ -65,3 +65,23 @@ managed policies, Chromium's kiosk unit and `start.html`.
   the kiosk from 228 MB to 269 MB, which then stayed flat for 53 minutes; even if that were all a
   leak it is about 3 MB per service against 3.6 GB free, and every reboot and system update
   restarts the kiosk. Details in the roadmap.
+
+## Amendment (2026-12-02): the packages kept as a pinned release
+The packages no longer live only as a workflow artifact that expires after 90 days.
+`wpewebkit.yml` publishes each build on main as a GitHub pre-release `wpewebkit-<Debian version>`
+(`~` becomes `-`, e.g. `wpewebkit-2.54.3-1-deb13sursum1`) with a `SHA256SUMS` file, marked
+neither latest nor a sursum release, and never replaces a release that exists. The repository
+pins one of them in `image/wpewebkit.sha256` (its tag and the sums); `just wpe-debs`, and so
+image.yml and release.yml, download exactly those files and stop unless every sum matches.
+
+What decides which packages a release signs is now that committed file, reviewed like any change,
+instead of "the latest successful run on main". A pull request's run still only builds, and
+`just wpe-debs <run id>` still takes a run's artifact, unchecked, for a local trial image. A new
+build is taken in two steps: the workflow runs on main (a version change, or by hand) and
+publishes; a pull request then commits the new sums, and its trial image (image.yml) tries them.
+Started by hand with `run_id`, the workflow publishes an earlier run's artifact without
+rebuilding: that is how the build of 2026-11-25 (run 45705951325) became the first pinned release.
+
+Rejected: a GHCR OCI artifact (needs `oras` or similar in every build and on developers'
+machines, for no gain over a release asset whose sum we pin anyway). The release's tag is
+lightweight, so `git describe`, which names the device's version, never picks it up.

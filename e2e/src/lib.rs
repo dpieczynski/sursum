@@ -19,6 +19,7 @@
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -117,7 +118,7 @@ impl Server {
                 .status()?;
             anyhow::ensure!(status.success(), "set-pin failed");
         }
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let port = free_port()?;
         let mut server = Server {
             addr: SocketAddr::from(([127, 0, 0, 1], port)),
             data_dir,
@@ -374,6 +375,27 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// A free port for a test server, below the range Linux hands out for outgoing connections and
+/// `bind(0)` (32768–60999 by default). The tests run in parallel, and a server that restarts gives
+/// its port up for a moment: a port from that range could meanwhile become the local end of a
+/// browser's connection, or another test's `bind(0)`, and the restart would fail. Ports below it
+/// are taken only on purpose, so this process walks its own stretch of them (starting at an
+/// offset from its process id, in case two test runs share the machine) and skips any in use.
+fn free_port() -> anyhow::Result<u16> {
+    const FIRST: u32 = 20_000;
+    const COUNT: u32 = 12_000;
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let offset = std::process::id() % COUNT;
+    for _ in 0..COUNT {
+        let step = NEXT.fetch_add(1, Ordering::Relaxed) % COUNT;
+        let port = u16::try_from(FIRST + (offset + step) % COUNT)?;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return Ok(port);
+        }
+    }
+    bail!("no free port from {FIRST} to {}", FIRST + COUNT - 1)
 }
 
 fn server_binary() -> PathBuf {
