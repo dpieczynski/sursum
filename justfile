@@ -4,7 +4,7 @@
 export SURSUM_BUILD_ID := `git describe --always --dirty 2>/dev/null || echo dev`
 
 # Chromium end-to-end tests at a time (`just e2e`).
-e2e_threads := env("SURSUM_E2E_THREADS", "4")
+e2e_threads := env("SURSUM_E2E_THREADS", "3")
 
 # List recipes.
 default:
@@ -92,10 +92,12 @@ test-wasm:
 # (`screen`, `remote`) with the screen on WPE WebKit (MiniBrowser, ADR 0015), then the remote suites
 # on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit). The other suites
 # put their screen on Chromium or have none, so a WPE pass would only repeat the first.
-# The Chromium pass runs `SURSUM_E2E_THREADS` tests at a time (default 4, the CI runner's cores):
-# chromedriver takes many sessions, and each test has its own server and data. The WPE pass stays
-# serial (WPEWebDriver allows one session), and so does the WebKitGTK pass (its driver loses
-# clicks under load; `click_until_shown`).
+# The Chromium pass runs `SURSUM_E2E_THREADS` tests at a time (default 3, for the CI runner's 4
+# cores: each test drives a server and two or three browsers); chromedriver takes many sessions and
+# each test has its own server and data. The `screen` suite's tests still take turns among
+# themselves (timing and screenshots of a full-size screen). The WPE
+# pass stays serial (WPEWebDriver allows one session), and so does the WebKitGTK pass (its driver
+# loses clicks under load; `click_until_shown`).
 e2e: build-web
     cargo build -p sursum-server --features e2e-hooks
     SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
