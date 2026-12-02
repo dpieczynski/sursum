@@ -9,6 +9,10 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
 
 /**
  * Android 17's local network permission (ADR 0029). An app that targets API 37 reaches nothing
@@ -25,6 +29,8 @@ final class LocalNetwork {
     static final int REQUEST = 2;
     /** The first Android with the permission (Android 17). */
     private static final int SINCE = 37;
+    /** A blocked address does not refuse, it stays silent: give up after this. */
+    private static final int REACH_TIMEOUT_MS = 3_000;
 
     private LocalNetwork() {}
 
@@ -53,6 +59,34 @@ final class LocalNetwork {
     static boolean mayAskAgain(Activity activity) {
         return Build.VERSION.SDK_INT >= SINCE && activity.shouldShowRequestPermissionRationale(
                 Manifest.permission.ACCESS_LOCAL_NETWORK);
+    }
+
+    /**
+     * Whether the permission was refused for good: Android no longer shows its question, only
+     * the app's settings can allow it. Android's own answer ({@link #mayAskAgain}) is "no" also
+     * on a fresh install, after an interrupted question and after a grant was revoked, so it
+     * counts only together with a refusal the app actually received (and forgets when allowed).
+     */
+    static boolean refusedForGood(boolean refusedBefore, boolean mayAskAgain) {
+        return refusedBefore && !mayAskAgain;
+    }
+
+    /**
+     * Whether a TCP connection to the device at this address ("host[:port]") succeeds, on the
+     * app's own socket. Blocks, so off the main thread. A blocked address times out.
+     */
+    static boolean reaches(String address) {
+        try {
+            URL url = new URL(DeviceAddress.remoteUrl(address));
+            String host = url.getHost().replace("[", "").replace("]", "");
+            int port = url.getPort() == -1 ? url.getDefaultPort() : url.getPort();
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(host, port), REACH_TIMEOUT_MS);
+                return true;
+            }
+        } catch (IOException | IllegalArgumentException unreachable) {
+            return false;
+        }
     }
 
     /** The app's page in the system settings, where its permissions can be changed. */

@@ -47,7 +47,7 @@ ADR.
   requests), and later starts find it again silently, also at a new address. Only a typed
   address needs the permission: the app asks when the operator taps Połącz, with a Polish
   reason; after the final refusal the find screen offers **Otwórz ustawienia**, also after a
-  restart. Without the permission the app does not try the `.local` name. Older Androids
+  restart, and allowing it there connects to the typed address. Without the permission the app does not try the `.local` name. Older Androids
   behave as before. The code is `LocalNetwork.java` and `DeviceFinder.pick`.
 - **Find screen.** While no remote has loaded, a find screen (Polish) covers the WebView. When
   a load fails, it says so and tries the same address again every 5 s. It also connects to any
@@ -271,6 +271,17 @@ emulator's own address is not treated as local network, so the second instance w
 | Restarted after the final refusal | **Otwórz ustawienia** shows at once |
 | Allowed from outside while the question is open | the typed address loads the remote (PIN form of the real server) |
 | A download through `DownloadManager` | **fails**: after a pick, with the permission, and with targetSdk 36 alike; the system's download process (`android.process.media`, targetSdk 37) holds only `INTERNET` and times out |
+
+Re-checked after the second review (same setup, 2026-12-03):
+
+| Check | Result |
+|---|---|
+| A question interrupted (app stopped while it was open), then restarted | no settings button; Połącz asks again |
+| Two refusals, Otwórz ustawienia, allowed there, back | the typed address loads the remote (PIN form) at once |
+| The grant revoked, restarted | no settings button; Połącz asks Android (which answered by itself here, after the earlier final refusal), then the settings button |
+| A remembered address that is blocked | the app's own 3 s probe fails, "Nie udało się połączyć…", the WebView never tries it |
+| Why the probe | a WebView load of a blocked address waits minutes before it fails (here `ERR_CONNECTION_TIMED_OUT` after about two minutes); ⚠ that a reload after a pick reuses the stalled connection was seen once, but only while networking between the instances was unreliable, and round 2 saw a hanging load finish about 20 s after a pick |
+| Pick → probe → remote, end to end | ⚠ not shown in this round: TCP between the two emulator instances failed even with `ACCESS_LOCAL_NETWORK` granted (the other instance received the SYNs and did not answer). The app logged the pick and started a new probe at once; no probe succeeding after a pick was observed. Round 2 showed the app's own connections (`HttpURLConnection`) reaching a picked device |
 
 So on Android 17 library exports and backups cannot be downloaded through `DownloadManager`;
 that needs a download inside the app (open in roadmap A1). Not checked: the picker with the

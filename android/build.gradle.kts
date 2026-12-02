@@ -21,9 +21,10 @@ android {
         // Android 7.0. The remote needs a current WebView (updated through the Play Store),
         // not a current Android; old parish tablets should still install the app.
         minSdk = 24
-        // Android 17: the app must hold the ACCESS_LOCAL_NETWORK runtime permission to reach
-        // the device (LocalNetwork.java; developer.android.com/privacy-and-security/
-        // local-network-permission). Google Play is expected to require 37 from August 2027.
+        // The newest Android, by the maintainer's choice (ADR 0029). On Android 17 the local
+        // network is reached through the system's device picker, and ACCESS_LOCAL_NETWORK only
+        // for a typed address (LocalNetwork.java; developer.android.com/privacy-and-security/
+        // local-network-permission).
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"

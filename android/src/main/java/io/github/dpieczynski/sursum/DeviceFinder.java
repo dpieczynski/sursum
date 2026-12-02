@@ -32,8 +32,9 @@ final class DeviceFinder {
         /**
          * @param byName "sursum.local" (null if the service name is not a host name)
          * @param byAddress its IP address, for when the name does not resolve on this tablet
+         * @param picked the operator chose it in the system's picker ({@link #pick})
          */
-        void onFound(String byName, String byAddress);
+        void onFound(String byName, String byAddress, boolean picked);
     }
 
     private static final String SERVICE_TYPE = "_sursum._tcp";
@@ -164,7 +165,12 @@ final class DeviceFinder {
         @Override
         public void onStartDiscoveryFailed(String serviceType, int errorCode) {
             main.post(() -> {
-                if (discovery == this) {
+                if (discovery != this) {
+                    return;
+                }
+                if (picker) {
+                    pickerClosed(); // back to finding approved devices
+                } else {
                     discovery = null;
                 }
             });
@@ -216,7 +222,7 @@ final class DeviceFinder {
                         listener.onFound(
                                 DeviceAddress.fromServiceName(service.getServiceName(),
                                         service.getPort()),
-                                DeviceAddress.fromResolved(host, service.getPort()));
+                                DeviceAddress.fromResolved(host, service.getPort()), picked);
                     }
                     resolved(picked);
                 });

@@ -433,8 +433,10 @@ checklist in `android/README.md` has passed.
   GitHub release until then
 - [ ] Android 17: targetSdk 37 (maintainer's decision, 2026-12-02), the system's device picker
   first, `ACCESS_LOCAL_NETWORK` only for typed addresses (ADR 0029 amendment). Built and
-  checked in two Android 17 emulators (AOSP, WebView 145). ⚠ Not yet on a real Android 17
-  tablet with the Pi (checklist item 15). ⚠ Google Play: the Local Network Permission policy
+  checked in two Android 17 emulators (AOSP, WebView 145). ⚠ The shipped picker path (pick,
+  the app's 3 s probe, then the remote) is not shown end to end: networking between the
+  emulators failed in the last round. ⚠ Not yet on a real Android 17 tablet with the Pi
+  (checklist item 15). ⚠ Google Play: the Local Network Permission policy
   (effective 25 August 2027) needs a Play Console declaration for the typed-address use; the
   API 37 target deadline (expected 31 August 2027) is not yet on Google's page
 - [x] JVM unit tests for `DeviceAddress` and `PairingMove`'s proof (plain JUnit 4, test-only),

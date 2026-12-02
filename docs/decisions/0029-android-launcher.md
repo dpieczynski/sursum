@@ -113,13 +113,24 @@ network, one announcing `_sursum._tcp` and serving HTTP; `android/README.md`):
   reachable without `ACCESS_LOCAL_NETWORK`, and later starts find it again silently
   (`FLAG_USER_APPROVED_ONLY`), so a new DHCP address is followed and ADR 0028's pairing move
   works without the permission. Without the permission the app does not try the `.local` name
-  (it cannot resolve), only the device's IP.
+  (it cannot resolve), only the device's IP, and it tries an address on its own TCP connection
+  (3 s) before the WebView loads it: a blocked address stays silent and the WebView waits
+  minutes before giving up (seen in the emulator), so the find screen would hang on "Łączę".
+  The probe fails in 3 s and the find screen retries. ⚠ Whether the WebView also reuses a
+  stalled connection after a pick (one emulator run suggested it, while networking between the
+  emulators was unreliable; an earlier run saw a hanging load finish about 20 s after a pick) is
+  unconfirmed.
 - **The permission only for typed addresses.** The manifest declares `ACCESS_LOCAL_NETWORK`;
   the app asks for it only when the operator types an address (a network that blocks
   multicast, so the picker finds nothing), with a Polish reason on the find screen. After the
-  final refusal the find screen offers the app's settings instead; the app remembers that it
-  asked (`DeviceMemory`), so after a restart it knows Android will not ask again. A grant made
-  while the question is open, or in the settings, is picked up when the app returns.
+  final refusal the find screen offers the app's settings instead; the app remembers a refusal
+  it received until the permission is allowed (`DeviceMemory`), so after a restart it tells a
+  final refusal from a fresh install, an interrupted question or a revoked grant (Android's own
+  "may ask again" can be false for each of them). The typed address waits through a refusal, so
+  allowing the permission in the settings connects there at once. A device chosen in the picker
+  is connected to at once, even while the address field has focus or a blocked load of the same
+  address hangs. A grant made while the question is open, or in the settings, is picked up
+  when the app returns.
 - **Older Androids (below 17) are unchanged:** no picker, no question, discovery and typed
   addresses as before.
 - The plain-Java parts are tested on the JVM (`android/src/test`, JUnit 4.13.2, test-only and
