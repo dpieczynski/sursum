@@ -28,9 +28,14 @@ just browsers-stop
 Environment for `cargo test -p sursum-e2e -- --ignored`: `SURSUM_E2E_BROWSER=chromium|wpe` (the
 screen's engine), `SURSUM_E2E_REMOTE_BROWSER=chromium|webkitgtk` (the remotes' engine),
 `SURSUM_SERVER_BIN` (default `target/debug/sursum-server`), `SURSUM_WEBDRIVER_URL`. Each test
-starts its own server on a random port with a temporary data directory; the server's stderr is
-kept in that directory and printed if it fails to start. WPEWebDriver allows one session at a
-time, so tests always close their session (`with_browser`) and run with `--test-threads=1`.
+starts its own server with a temporary data directory, on a random free port below the kernel's
+range for outgoing connections (so a server that restarts gets its port back even while other
+tests run), and counts it as started once its own output says it listens; that output is kept in
+the data directory and printed if it fails to start. Tests
+always close their session (`with_browser`). The Chromium pass of `just e2e` runs three tests at a
+time (`SURSUM_E2E_THREADS`), except that the screen tests take turns (`on_screen` in `screen.rs`:
+they judge timing and screenshots); the WPE pass runs with `--test-threads=1`, since WPEWebDriver allows
+one session at a time, and so does the WebKitGTK pass, whose driver loses clicks under load.
 
 **Build ids must match.** `just` exports `SURSUM_BUILD_ID` (`git describe --dirty`) for the web
 apps; a server built with plain `cargo build` has a different id, and the pages then reload in a

@@ -170,7 +170,7 @@ which add restrictions the GPL forbids):
 ```sh
 set -a; . ~/.config/sursum/bundle-key.pub; set +a
 export SURSUM_BUNDLE_SIGNING_KEY=~/.config/sursum/bundle-signing.key
-just wpe-debs   # once: the rebuilt WPE WebKit packages (ADR 0027, main's build) into target/wpe-debs
+just wpe-debs   # once: the rebuilt WPE WebKit packages (ADR 0027), checked against image/wpewebkit.sha256
 just image
 ```
 

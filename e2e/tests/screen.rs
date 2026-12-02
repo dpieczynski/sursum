@@ -15,12 +15,25 @@ use sursum_protocol::{Command, Overlay};
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
 
+/// Opens the screen for one test at a time, even when `just e2e` runs the other suites in
+/// parallel: these tests judge timing and screenshots of a full-size screen, and four of them at
+/// once on a loaded machine missed their waits (seen locally, 2026-12-02). A test connects its
+/// scripted remotes inside, after its turn came: a queued remote sends nothing, and the server
+/// drops a socket that is silent for 30 s.
+async fn on_screen(
+    test: impl AsyncFnOnce(&thirtyfour::WebDriver) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
+    with_browser(WIDTH, HEIGHT, test).await
+}
+
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn first_frame_is_black_before_the_app_loads() -> anyhow::Result<()> {
     // The server delays the WebAssembly, so only the HTML (with its inline black style) is there.
     let server = Server::start_with(&["--wasm-delay-ms", "4000"], None).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let background =
             driver.execute("return getComputedStyle(document.body).backgroundColor;", Vec::new()).await?;
@@ -46,7 +59,7 @@ async fn first_frame_is_black_before_the_app_loads() -> anyhow::Result<()> {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn screen_follows_remote_commands() -> anyhow::Result<()> {
     let server = Server::start().await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let mut remote = server.remote("organist").await?;
         remote.command(Command::Next).await?;
@@ -64,7 +77,7 @@ async fn screen_follows_remote_commands() -> anyhow::Result<()> {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn last_slide_stays_while_the_server_is_down_and_reconnect_has_no_transition() -> anyhow::Result<()> {
     let mut server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         server.remote("organist").await?.command(Command::Next).await?;
         wait_for_slide(driver, "v1#").await?;
@@ -97,7 +110,7 @@ async fn a_server_that_restarts_with_nothing_live_turns_the_open_screen_black() 
     // server has no position to restore. The screen page stays open through the restart and
     // must not keep the old slide: nothing live means black.
     let mut server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let mut remote = server.remote("organist").await?;
         remote.command(Command::Next).await?;
@@ -126,7 +139,7 @@ async fn a_server_with_another_protocol_reloads_the_screen_even_with_a_slide_liv
     // A server with another protocol answers `Welcome` and closes the socket without a snapshot.
     // Waiting for black or the logo would freeze the live slide forever, so the screen reloads.
     let mut server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         server.remote("organist").await?.command(Command::Next).await?;
         wait_for_slide(driver, "v1#").await?;
@@ -157,7 +170,7 @@ async fn a_server_with_another_protocol_reloads_the_screen_even_with_a_slide_liv
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn one_font_size_for_all_slides_of_a_song() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let mut remote = server.remote("organist").await?;
         // The second demo song has verses of different length, a refrain and a bridge.
@@ -186,7 +199,7 @@ async fn one_font_size_for_all_slides_of_a_song() -> anyhow::Result<()> {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn black_overlay_hides_content_and_navigation_under_it_stays_hidden() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let mut remote = server.remote("organist").await?;
         remote.command(Command::Next).await?;
@@ -211,10 +224,10 @@ async fn a_screen_that_loads_under_black_never_shows_the_live_slide() -> anyhow:
     // Long fades make a fading overlay easy to catch: the page loads (a kiosk restart, a boot)
     // while a slide is live under black, as on the pilot Pi after its server restarted.
     let server = Server::start_with(&[], Some("transition_ms = 3000\n")).await?;
-    let mut remote = server.remote("organist").await?;
-    remote.command(Command::Next).await?;
-    remote.command(Command::SetOverlay { overlay: Overlay::Black }).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
+        let mut remote = server.remote("organist").await?;
+        remote.command(Command::Next).await?;
+        remote.command(Command::SetOverlay { overlay: Overlay::Black }).await?;
         driver.goto(server.url("/screen/")).await?;
         wait_until(Duration::from_secs(10), || async {
             attribute(driver, SCREEN_ROOT, "data-overlay").await == "black"
@@ -251,9 +264,9 @@ async fn a_screen_that_loads_under_black_never_shows_the_live_slide() -> anyhow:
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn text_stays_out_of_exclusion_zones_and_zones_are_black() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    let mut organist = server.remote("organist").await?;
-    organist.command(profile_with_zone(40, sursum_protocol::Rect::new(0, 0, 600, 1080))).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
+        let mut organist = server.remote("organist").await?;
+        organist.command(profile_with_zone(40, sursum_protocol::Rect::new(0, 0, 600, 1080))).await?;
         driver.goto(server.url("/screen/")).await?;
         organist.command(Command::Next).await?;
         wait_for_slide(driver, "v1#").await?;
@@ -310,7 +323,7 @@ async fn uploaded_picture_is_decoded_before_it_is_shown() -> anyhow::Result<()> 
     let mut png = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png)?;
     let asset_id = server.upload_asset(png.get_ref()).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let mut remote = server.remote("organist").await?;
         remote.command(Command::AddImage { title: "Plakat".into(), asset_id: asset_id.clone() }).await?;
@@ -341,7 +354,7 @@ async fn the_logo_button_shows_the_parish_logo() -> anyhow::Result<()> {
     let mut png = std::io::Cursor::new(Vec::new());
     logo.write_to(&mut png, image::ImageFormat::Png)?;
     let asset_id = server.upload_asset(png.get_ref()).await?;
-    with_browser(WIDTH, HEIGHT, async |driver| {
+    on_screen(async |driver| {
         driver.goto(server.url("/screen/")).await?;
         let mut remote = server.remote("organist").await?;
         remote.command(Command::SetLogo { asset_id: Some(asset_id.clone()) }).await?;
