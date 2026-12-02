@@ -95,8 +95,9 @@ below comes before new features. Order: CI image build, one update path, engine 
   is built (2026-12-02, ADR 0027 amendment): `wpewebkit.yml` publishes each build on main as a
   pre-release `wpewebkit-<version>`, and `image/wpewebkit.sha256` pins its tag and SHA-256 sums,
   which `just wpe-debs` (image.yml, release.yml) checks ⚠ until the maintainer publishes the
-  pinned build once (`wpewebkit.yml` by hand on main with `run_id` 45705951325, whose artifact
-  expires about 2027-02-23) and `just wpe-debs` succeeds; still open: rebuild when sid has a new
+  pinned build once, before merging (the one-time step in the ADR 0027 amendment: `run_id`
+  45705951325 from the pull request's branch; that artifact expires about 2027-02-23) and
+  `just wpe-debs` succeeds; still open: rebuild when sid has a new
   version; ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
   dead web process (15.5 s of black or logo on the Pi)~~ (done 2026-11-29: 11 s by default, the
   smallest whole second above a screen's longest reconnect)

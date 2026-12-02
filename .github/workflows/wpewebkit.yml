@@ -4,7 +4,7 @@
 # runner. Trixie itself stays at 2.48 (Debian never rebases it).
 #
 # A run on main (a push that changes this file, or by hand) publishes the packages as a GitHub
-# pre-release `wpewebkit-<Debian version>` (`~` becomes `-`) with their SHA256SUMS, and never
+# pre-release `wpewebkit-<Debian version>` (`~`, `+` become `-`) with their SHA256SUMS, and never
 # replaces one that exists, nor publishes other packages under the tag the repository pins: image
 # builds take exactly the packages whose sums are committed in image/wpewebkit.sha256
 # (`just wpe-debs`; ADR 0027 amendment of 2026-12-02), so a release stays valid as long as the
@@ -144,11 +144,14 @@ jobs:
           test -f "${main[0]}" || { echo "no libwpewebkit-2.0-1 package in the artifact" >&2; exit 1; }
           version=${main[0]#libwpewebkit-2.0-1_}
           version=${version%_arm64.deb}
-          tag="wpewebkit-${version//\~/-}"
-          # GitHub renames assets with characters such as `~`; name them so it keeps the names
-          # (dpkg reads the version from the package, not from its file name).
-          shopt -s nullglob
-          for deb in *~*.deb; do mv -- "$deb" "${deb//\~/-}"; done
+          # GitHub renames assets with characters other than letters, digits, `.`, `_` and `-`
+          # (Debian versions may hold `~` and `+`); name them so it keeps the names (dpkg reads the
+          # version from the package, not from its file name), and the tag alike.
+          tag="wpewebkit-${version//[!A-Za-z0-9._-]/-}"
+          for deb in *.deb; do
+            safe=${deb//[!A-Za-z0-9._-]/-}
+            [ "$deb" = "$safe" ] || mv -- "$deb" "$safe"
+          done
           sha256sum -- *.deb > SHA256SUMS
           cat SHA256SUMS
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -164,7 +167,7 @@ jobs:
           if [ "$pinned" = "$tag" ]; then
             # Another build of a pinned version (sums differ between builds): publishing it would
             # break every image build. Publish the pinned run instead (`run_id`).
-            grep -v '^#' "$pin" | sha256sum --check --strict \
+            grep -Ev '^[[:space:]]*(#|$)' "$pin" | sha256sum --check --strict \
               || { echo "::error::image/wpewebkit.sha256 pins $tag with other packages; publish the run that built them (run_id)"; exit 1; }
           fi
           gh release create "$tag" --target "$COMMIT" --prerelease --latest=false \

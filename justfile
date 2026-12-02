@@ -161,19 +161,26 @@ update-keys:
 wpe-debs from="pinned":
     #!/usr/bin/env bash
     set -euo pipefail
+    # Fetched into a staging folder and moved into place only when complete (and, pinned, checked),
+    # so a failed download or a wrong sum never leaves packages that `just image` would take.
     rm -rf target/wpe-debs
+    mkdir -p target
+    staging=$(mktemp -d target/wpe-debs.XXXXXX)
+    trap 'rm -rf "$staging"' EXIT
     case "{{from}}" in
         pinned)
             pin=image/wpewebkit.sha256
             tag=$(sed -n 's/^# release: //p' "$pin")
             test -n "$tag" || { echo "no '# release:' line in $pin" >&2; exit 1; }
+            sums=$(grep -Ev '^[[:space:]]*(#|$)' "$pin")
             patterns=()
-            while read -r _ name; do patterns+=(--pattern "$name"); done < <(grep -v '^#' "$pin")
-            gh release download "$tag" --dir target/wpe-debs "${patterns[@]}"
-            grep -v '^#' "$pin" | (cd target/wpe-debs && sha256sum --check --strict) ;;
+            while read -r _ name; do patterns+=(--pattern "$name"); done <<< "$sums"
+            gh release download "$tag" --dir "$staging" "${patterns[@]}"
+            (cd "$staging" && sha256sum --check --strict) <<< "$sums" ;;
         *[!0-9]* | "") echo "wpe-debs: no argument or a run id, not '{{from}}'" >&2; exit 1 ;;
-        *) gh run download "{{from}}" --name wpewebkit-debs --dir target/wpe-debs ;;
+        *) gh run download "{{from}}" --name wpewebkit-debs --dir "$staging" ;;
     esac
+    mv "$staging" target/wpe-debs
     ls target/wpe-debs
 
 # Device image for a Raspberry Pi 5 (ADR 0013, image/) with this checkout's server in its

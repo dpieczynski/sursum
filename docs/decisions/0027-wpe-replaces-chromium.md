@@ -69,7 +69,8 @@ managed policies, Chromium's kiosk unit and `start.html`.
 ## Amendment (2026-12-02): the packages kept as a pinned release
 The packages no longer live only as a workflow artifact that expires after 90 days.
 `wpewebkit.yml` publishes each build on main as a GitHub pre-release `wpewebkit-<Debian version>`
-(`~` becomes `-`, e.g. `wpewebkit-2.54.3-1-deb13sursum1`) with a `SHA256SUMS` file, marked
+(any character but letters, digits, `.`, `_` and `-` becomes `-`, in the tag and the file names,
+which GitHub would otherwise rename; e.g. `wpewebkit-2.54.3-1-deb13sursum1`) with a `SHA256SUMS` file, marked
 neither latest nor a sursum release, and never replaces a release that exists. The repository
 pins one of them in `image/wpewebkit.sha256` (its tag and the sums); `just wpe-debs`, and so
 image.yml and release.yml, download exactly those files and stop unless every sum matches.
@@ -82,7 +83,13 @@ publishes; a pull request then commits the new sums, and its trial image (image.
 Started by hand with `run_id`, the workflow publishes an earlier run's artifact (of a run on main)
 without rebuilding; started so from a branch, it publishes only the release that branch pins, with
 exactly the pinned sums, so a pull request's trial image can try a new pin before it is merged.
-That is how the build of 2026-11-25 (run 45705951325) becomes the first pinned release.
+That is how the build of 2026-11-25 (run 45705951325) becomes the first pinned release, once,
+before the pull request that introduces the pin is merged:
+`gh workflow run wpewebkit.yml --ref feat/ci-wpe-debs-parallel-e2e -f run_id=45705951325`, then
+its trial image runs again and passes. The merge changes `wpewebkit.yml`, so main rebuilds (about
+2.5 h) and its publish finds the release and keeps it. Merged before that step, the rebuild's
+publish fails (other packages under the pinned tag) and images fail at `just wpe-debs` until the
+same command runs with `--ref main`.
 
 Rejected: a GHCR OCI artifact (needs `oras` or similar in every build and on developers'
 machines, for no gain over a release asset whose sum we pin anyway). The release's tag is
