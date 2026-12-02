@@ -19,7 +19,8 @@ update a device (ADR 0019, ADR 0022).
      fails the release instead of producing updates every device refuses;
    - builds the desktop program for Windows (`sursum-<version>-windows-x86_64.exe`, ADR 0020) on
      a Windows runner with MSVC (one file, the WebView2 loader linked in; unsigned, see the
-     operator guide on SmartScreen);
+     operator guide on SmartScreen), and the same program as the Microsoft Store's MSIX package
+     (ADR 0033; the workflow artifact `msix-store-<tag>`, see [Microsoft Store](#microsoft-store));
    - attaches `sursum-<version>.img.zst` (flash it), `sursum-system-<version>.sursum-system`
      (upload it in the remote), `sursum-<version>.packages.txt` and
      `sursum-<version>.spdx.json.zst` (what is in the image, for the sources offer in
@@ -28,6 +29,113 @@ update a device (ADR 0019, ADR 0022).
 Pull requests that change `image/`, `deploy/`, the justfile or the system updater also build the
 image (`.github/workflows/image.yml`), signed with a throwaway key made for that run, so a broken
 layer shows up before a release.
+
+## Microsoft Store
+
+The Windows program reaches people through the Microsoft Store (ADR 0033): the Store signs the
+package, so Defender and SmartScreen trust it, and updates it on every PC. Nobody has submitted
+it yet; the first time needs the steps marked *once*.
+
+### Once: the account and the name
+
+1. Open a free individual developer account, starting at
+   <https://storedeveloper.microsoft.com> (identity check with an ID and a selfie).
+2. Partner Center → **Apps and games** → **New product** → **MSIX or PWA app**; reserve the name
+   **Sursum** (if it is taken: "Sursum – pieśni na mszę").
+3. **Product management → Product identity** shows `Package/Identity/Name`,
+   `Package/Identity/Publisher` and `Package/Properties/PublisherDisplayName`. Put them, exactly
+   (case matters), into `crates/sursum-desktop/msix/AppxManifest.xml` in place of the
+   placeholders (`Sursum.Unreserved`, `CN=Sursum Unreserved`, `Sursum Unreserved`) in a pull
+   request; the next tag builds a package the Store accepts. They are not secret.
+4. Before the first submission, install a CI build of the package on a real Windows 10 and 11 PC
+   (below) and check that the remote connects and the library is in `%USERPROFILE%\Sursum`
+   (ADR 0033, "Not verified here").
+
+### Every release
+
+1. Cut the release as above. The `Release` run builds `sursum.msix` from the tag; its version is
+   the tag's plus one in the first number (`v0.4.0` → `1.4.0.0`, `scripts/msix-version.sh`),
+   because the Store refuses a first number of 0.
+2. Download the artifact `msix-store-<tag>` from the run (kept 90 days) and unzip it.
+3. Partner Center → Sursum → **Start your submission** (or update the last one) and fill in, the
+   first time, all of:
+   - **Pricing and availability**: free; markets: all (or at least Poland); visible in the Store.
+   - **Properties**: category *Productivity*; privacy policy URL
+     `https://github.com/dpieczynski/sursum#signing-and-privacy` (required for every Win32 app,
+     Store Policies 10.5.1); website `https://github.com/dpieczynski/sursum`; support contact
+     `https://github.com/dpieczynski/sursum/issues`. Answer "No" to "accesses, collects or
+     transmits personal information".
+   - **Age ratings**: the IARC questionnaire; the program has no violence, no purchases, no
+     sharing between users and no internet access (expected rating: everyone).
+   - **Packages**: upload `sursum.msix`; device family: Desktop.
+   - **Store listing** (Polish, the package's only language): the text below, at least one
+     screenshot of the program on Windows (PNG, 1366 × 768 or larger; four are recommended), and
+     the 300 × 300 logo `crates/sursum-desktop/msix/Assets/Square150x150Logo.scale-200.png`.
+   - **Submission options → Restricted capabilities**: the `runFullTrust` justification below.
+4. Submit. Certification usually takes a few working days; the Store then signs the package and
+   updates installed copies by itself. Later releases only need a new package (step 2) and,
+   if something changed, the listing's "Co nowego".
+
+To install a CI build on a test PC without the Store: enable developer mode, or sign it with a
+throwaway certificate as `scripts/msix-smoke.ps1` does (it is the `desktop-windows` job's
+artifact `sursum-windows-<commit>`).
+
+### The listing (Polish)
+
+**Nazwa:** Sursum
+
+**Krótki opis:** Przygotuj w domu pieśni i zestawy na mszę dla urządzenia Sursum w kościele.
+
+**Opis** (the first paragraph discloses the dependency, Store Policies 10.2.4):
+
+> Wymaga składnika Microsoft Edge WebView2 Runtime, który jest częścią Windows 11 i większości
+> instalacji Windows 10. Jeśli go brakuje, program powie, skąd go bezpłatnie pobrać.
+>
+> Sursum wyświetla teksty pieśni na ekranie w kościele: małe urządzenie obok projektora
+> pokazuje slajdy, a obsługuje się je z tabletu. Ten program służy do przygotowania pieśni i
+> zestawów na mszę w domu, bez internetu i bez urządzenia z kościoła.
+>
+> Piszesz pieśń zwykłym tekstem i od razu widzisz jej slajdy dokładnie tak, jak pojawią się na
+> ekranie. Układasz zestaw na mszę dla wybranego kościoła. Na koniec zapisujesz wszystko w
+> jednym pliku i wczytujesz go na urządzeniu w kościele; najpierw widać, co się zmieni.
+>
+> Program działa tylko na tym komputerze: niczego nie wysyła do internetu i nie zbiera danych.
+> Pieśni leżą w folderze Sursum w folderze użytkownika i zostają tam także po odinstalowaniu
+> programu.
+>
+> Sursum jest wolnym oprogramowaniem na licencji GNU GPL w wersji 3 lub późniejszej. Kod
+> źródłowy: https://github.com/dpieczynski/sursum
+
+**Funkcje:**
+- Edytor pieśni z podglądem slajdów takim jak na ekranie w kościele
+- Zestawy na mszę dla każdego kościoła parafii
+- Jeden plik do przeniesienia pieśni i zestawów do kościoła i z powrotem
+- Import pieśni z OpenSong
+- Działa bez internetu; dane zostają na tym komputerze
+
+**Słowa kluczowe** (at most seven): pieśni, kościół, msza, slajdy, projektor, teksty, OpenSong
+
+**Dodatkowe warunki licencji** (in place of Microsoft's Standard Application License Terms,
+which add restrictions the GPL forbids):
+
+> Sursum jest wolnym oprogramowaniem: możesz je rozpowszechniać i zmieniać na warunkach
+> Powszechnej Licencji Publicznej GNU (GNU General Public License) w wersji 3 albo, według
+> uznania, dowolnej późniejszej (GPL-3.0-or-later). Program jest rozpowszechniany bez
+> jakiejkolwiek gwarancji. Pełny tekst licencji: https://www.gnu.org/licenses/gpl-3.0.html.
+> Kod źródłowy każdej wersji jest w repozytorium https://github.com/dpieczynski/sursum pod
+> tagiem tej wersji (np. v0.4.0 dla pakietu 1.4.0.0). Licencje użytych bibliotek są w programie:
+> Ustawienia → O programie.
+
+**Uzasadnienie `runFullTrust`** (Submission options; in English for the certification team):
+
+> Sursum is a classic Win32 desktop program written in Rust (tao/wry, WebView2), packaged with
+> the Desktop Bridge; it is not a UWP app, so it runs as a full-trust (mediumIL) process. The
+> process starts its own HTTP/WebSocket server on 127.0.0.1 (loopback only, never on the
+> network) and shows its user interface in a WebView2 window loaded from that server. Songs
+> are stored in a SQLite database in the user's profile (%USERPROFILE%\Sursum). It installs no
+> services or drivers, does not elevate, does not start other programs except the default
+> browser for external links, and does not access the internet. Source code (GPL-3.0-or-later):
+> https://github.com/dpieczynski/sursum
 
 ## Building the image and the update
 
