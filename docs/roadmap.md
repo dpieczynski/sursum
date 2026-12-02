@@ -267,6 +267,11 @@ packages: [plan-sync.md](plan-sync.md).
   what travels; more changes win; review; deletions; dates), preparing sets at home, the
   Kościół setting; Ustawienia → Baza pieśni renamed Synchronizacja with "Zapisz plik" and
   "Wczytaj plik" (the plan's section 8); new remote screenshots
+- [x] Y1.9 Compacting the ancestors of versions (2026-12-02, ADR 0025 amendment): schema 104
+  keeps ancestor lists on heads only, so a document's rows grow linearly with its saves, not
+  with their square; rules, version ids and `.sursum` files unchanged (a head still lists every
+  version it replaces, which heads-only files need); property tests against the rules computed
+  in memory and a size test (`db/versions.rs`)
 
 ## M0 — Skeleton
 
@@ -480,5 +485,4 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
 M6 optional HTTPS (device CA) + PWA + wake lock · an x86_64 mini-PC image (`mkosi` +
 `systemd-sysupdate`) ·
 M8 liturgical calendar/readings (licensing!) · M9 video backgrounds (HEVC on Pi 5) · M10 multiple
-screens · M11 internet sync · compacting the ancestors of versions (ADR 0025: every set change
-adds one). **MIDI: dropped** (ADR 0002).
+screens · M11 internet sync. **MIDI: dropped** (ADR 0002).
