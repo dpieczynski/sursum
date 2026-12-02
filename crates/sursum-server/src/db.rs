@@ -925,14 +925,20 @@ mod tests {
         assert_eq!(song_from_body(&SongId::from("s1"), &body).unwrap(), song("a"));
     }
 
-    /// Schema 104 drops the ancestors of replaced versions; the heads keep theirs and every row
-    /// its rowid, which orders the list of sets.
+    /// Schema 104 drops the ancestors of replaced versions, also non-empty lists; replaced
+    /// versions keep their bodies, heads keep their ancestors, every row keeps its rowid (which
+    /// orders the list of sets), and the table refuses either half of the rule afterwards.
     #[test]
     fn upgrading_to_schema_104_keeps_ancestors_on_heads_only() {
         use sursum_core::versions::{Body, Heads, Version};
         let dir = tempfile::tempdir().unwrap();
         let first = Version::first(b"a".to_vec());
         let second = Version::new(Body::Live(b"b".to_vec()), [first.id().clone()].into());
+        let third_ancestors = [first.id().clone(), second.id().clone()].into();
+        let third = Version::new(Body::Live(b"c".to_vec()), third_ancestors);
+        let list = |version: &Version| -> String {
+            version.ancestors().iter().map(|id| id.as_str()).collect::<Vec<_>>().join(" ")
+        };
         {
             let connection = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
             for script in &MIGRATIONS[..3] {
@@ -946,28 +952,39 @@ mod tests {
                      VALUES (?1, 'set', 'z', ?2, ?3, ?4, ?5)",
                 )
                 .unwrap();
-            insert.execute(params![7, first.id().as_str(), b"a".as_slice(), "", 0]).unwrap();
-            insert
-                .execute(params![9, second.id().as_str(), b"b".as_slice(), first.id().as_str(), 1])
-                .unwrap();
+            for (rowid, version, head) in [(7, &first, 0), (9, &second, 0), (12, &third, 1)] {
+                let body = version.live_body().unwrap();
+                insert.execute(params![rowid, version.id().as_str(), body, list(version), head]).unwrap();
+            }
         }
         let database = Database::open(dir.path()).unwrap();
-        let rows: Vec<(i64, Option<String>)> = database
+        type Stored = (i64, Option<Vec<u8>>, Option<String>, i64);
+        let rows: Vec<Stored> = database
             .connection
-            .prepare("SELECT rowid, ancestors FROM versions ORDER BY rowid")
+            .prepare("SELECT rowid, body, ancestors, head FROM versions ORDER BY rowid")
             .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(rows, [(7, None), (9, Some(first.id().as_str().to_owned()))]);
-        assert_eq!(database.heads(versions::Kind::Set, "z").unwrap(), Heads::of([second]));
-        let history_with_ancestors = database.connection.execute(
-            "INSERT INTO versions (kind, document_id, version_id, body, ancestors, head)
-             VALUES ('set', 'y', 'v', NULL, '', 0)",
-            [],
-        );
-        assert!(history_with_ancestors.is_err(), "the table refuses ancestors on a replaced version");
+        let expected: [Stored; 3] = [
+            (7, Some(b"a".to_vec()), None, 0),
+            (9, Some(b"b".to_vec()), None, 0),
+            (12, Some(b"c".to_vec()), Some(list(&third)), 1),
+        ];
+        assert_eq!(rows, expected);
+        assert_eq!(database.heads(versions::Kind::Set, "z").unwrap(), Heads::of([third]));
+
+        let insert = |version_id: &str, ancestors: Option<&str>, head: i64| {
+            database.connection.execute(
+                "INSERT INTO versions (kind, document_id, version_id, body, ancestors, head)
+                 VALUES ('set', 'y', ?1, NULL, ?2, ?3)",
+                params![version_id, ancestors, head],
+            )
+        };
+        assert!(insert("v1", Some(""), 0).is_err(), "the table refuses ancestors on a replaced version");
+        assert!(insert("v2", None, 1).is_err(), "the table refuses a head without ancestors");
+        assert!(insert("v3", Some(""), 1).is_ok() && insert("v4", None, 0).is_ok());
     }
 
     #[test]

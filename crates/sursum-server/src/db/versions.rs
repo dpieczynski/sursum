@@ -132,7 +132,8 @@ fn write_heads(
     )?;
     // A replaced version never becomes a head again (what replaced it stays a head or is
     // replaced in turn, listing it all along). Should one ever come back, the update above
-    // restores its ancestors, without which reading it would fail the check of its id.
+    // restores its ancestors: without them the table's CHECK (a head has ancestors, a replaced
+    // version none) would refuse to make it a head, and a head is read with its ancestors.
     for version in after.versions() {
         let ancestors: Vec<&str> = version.ancestors().iter().map(VersionId::as_str).collect();
         insert.execute(params![
@@ -234,16 +235,31 @@ mod tests {
             (self.model.clone(), self.stored())
         }
 
-        /// What the table holds: rows, heads, and bytes of ancestor lists.
-        fn table(&self) -> (i64, i64, i64) {
-            self.database
+        /// Everything the table holds, every column of every row in rowid order.
+        fn table(&self) -> Vec<Row> {
+            let mut statement = self
+                .database
                 .connection
-                .query_row(
-                    "SELECT count(*), sum(head), coalesce(sum(length(ancestors)), 0) FROM versions",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                .prepare(
+                    "SELECT rowid, kind, document_id, version_id, body, ancestors, head, saved_at
+                     FROM versions ORDER BY rowid",
                 )
-                .unwrap()
+                .unwrap();
+            let rows = statement
+                .query_map([], |row| {
+                    Ok(Row {
+                        rowid: row.get(0)?,
+                        kind: row.get(1)?,
+                        document_id: row.get(2)?,
+                        version_id: row.get(3)?,
+                        body: row.get(4)?,
+                        ancestors: row.get(5)?,
+                        head: row.get(6)?,
+                        saved_at: row.get(7)?,
+                    })
+                })
+                .unwrap();
+            rows.collect::<Result<_, _>>().unwrap()
         }
 
         fn history_with_ancestors(&self) -> i64 {
@@ -256,6 +272,19 @@ mod tests {
                 )
                 .unwrap()
         }
+    }
+
+    /// One row of the `versions` table, every column.
+    #[derive(Debug, PartialEq)]
+    struct Row {
+        rowid: i64,
+        kind: String,
+        document_id: String,
+        version_id: String,
+        body: Option<Vec<u8>>,
+        ancestors: Option<String>,
+        head: i64,
+        saved_at: String,
     }
 
     /// One step of a random history: a device edits, deletes, reviews, or loads another's file.
