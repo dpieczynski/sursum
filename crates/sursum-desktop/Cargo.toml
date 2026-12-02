@@ -34,6 +34,11 @@ webkit6 = "0.6.1"
 [target.'cfg(windows)'.dependencies]
 tao = { version = "0.37.2", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.57.2", default-features = false }
+# The error type wry wraps WebView2's in; tells "no WebView2 Runtime" from other failures. Must be
+# the version wry uses.
+webview2-com = "0.39.1"
+# A safe `MessageBoxW` for the one message shown without a web view (no WebView2 Runtime).
+win-msgbox = "0.2.2"
 
 [lints]
 workspace = true
