@@ -17,7 +17,9 @@ const HEIGHT: u32 = 1080;
 
 /// Opens the screen for one test at a time, even when `just e2e` runs the other suites in
 /// parallel: these tests judge timing and screenshots of a full-size screen, and four of them at
-/// once on a loaded machine missed their waits (seen locally, 2026-12-02).
+/// once on a loaded machine missed their waits (seen locally, 2026-12-02). A test connects its
+/// scripted remotes inside, after its turn came: a queued remote sends nothing, and the server
+/// drops a socket that is silent for 30 s.
 async fn on_screen(
     test: impl AsyncFnOnce(&thirtyfour::WebDriver) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
@@ -222,10 +224,10 @@ async fn a_screen_that_loads_under_black_never_shows_the_live_slide() -> anyhow:
     // Long fades make a fading overlay easy to catch: the page loads (a kiosk restart, a boot)
     // while a slide is live under black, as on the pilot Pi after its server restarted.
     let server = Server::start_with(&[], Some("transition_ms = 3000\n")).await?;
-    let mut remote = server.remote("organist").await?;
-    remote.command(Command::Next).await?;
-    remote.command(Command::SetOverlay { overlay: Overlay::Black }).await?;
     on_screen(async |driver| {
+        let mut remote = server.remote("organist").await?;
+        remote.command(Command::Next).await?;
+        remote.command(Command::SetOverlay { overlay: Overlay::Black }).await?;
         driver.goto(server.url("/screen/")).await?;
         wait_until(Duration::from_secs(10), || async {
             attribute(driver, SCREEN_ROOT, "data-overlay").await == "black"
@@ -262,9 +264,9 @@ async fn a_screen_that_loads_under_black_never_shows_the_live_slide() -> anyhow:
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn text_stays_out_of_exclusion_zones_and_zones_are_black() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    let mut organist = server.remote("organist").await?;
-    organist.command(profile_with_zone(40, sursum_protocol::Rect::new(0, 0, 600, 1080))).await?;
     on_screen(async |driver| {
+        let mut organist = server.remote("organist").await?;
+        organist.command(profile_with_zone(40, sursum_protocol::Rect::new(0, 0, 600, 1080))).await?;
         driver.goto(server.url("/screen/")).await?;
         organist.command(Command::Next).await?;
         wait_for_slide(driver, "v1#").await?;
