@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Slide rendering shared by the screen and the remote preview. The measuring code in
-   `fit.rs` relies on these classes, so change them together. */
+/* Slide rendering shared by the screen and the remote preview. The server chooses the font size
+   from the same font files (ADR 0031), so the text style here and its fitter go together. */
 
 @font-face {
   font-family: "Lato";
@@ -75,7 +75,7 @@
   will-change: opacity;
 }
 
-/* The text box: one block per line, never re-flowed (fit.rs chooses a size that avoids wrapping). */
+/* The text box: one block per row, never re-flowed (the server chose a size and rows that fit). */
 .sursum-lines {
   position: absolute;
   display: flex;
@@ -93,16 +93,6 @@
 }
 .sursum-line {
   white-space: pre;
-}
-.sursum-lines.wrap .sursum-line {
-  white-space: pre-wrap;
-}
-
-/* Hidden measuring box: same classes as the visible text, invisible and out of the way. */
-.sursum-measure {
-  visibility: hidden;
-  pointer-events: none;
-  contain: layout style;
 }
 
 .sursum-mask {

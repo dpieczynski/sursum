@@ -6,13 +6,7 @@ use sursum_protocol::{AssetId, Rect, Slide, SlideBody};
 
 use crate::theme::THEME;
 
-/// CSS classes of the text box; shared with the measuring code in `fit.rs`.
-pub fn lines_class(wrap: bool) -> &'static str {
-    if wrap { "sursum-lines wrap" } else { "sursum-lines" }
-}
-
-/// Inline style of the text box; shared with the measuring code in `fit.rs`, so the measured
-/// box and the visible box are laid out identically.
+/// Inline style of the text box: where it is and how big its text is.
 pub fn text_box_style(content: Rect, font_px: u32) -> String {
     format!(
         "left:{}px;top:{}px;width:{}px;height:{}px;font-family:\"{}\";font-weight:{};font-size:{}px;line-height:{};color:{};",
@@ -33,15 +27,16 @@ pub fn asset_url(asset_id: &AssetId) -> String {
     format!("/assets/{}", asset_id.as_str())
 }
 
-/// Draws one slide's content into the given rectangle.
+/// Draws one slide's content into the given rectangle, every line as one row at `font_px` (both
+/// chosen by the server, ADR 0031: nothing here measures or wraps).
 #[component]
-pub fn SlideView(slide: Slide, content: Rect, font_px: u32, wrap: bool) -> impl IntoView {
+pub fn SlideView(slide: Slide, content: Rect, font_px: u32) -> impl IntoView {
     let lines = match slide.body {
         SlideBody::Lyrics { lines } | SlideBody::Text { lines, .. } => lines,
         SlideBody::Image { asset_id } => return image_view(&asset_id, content).into_any(),
     };
     view! {
-        <div class=lines_class(wrap) style=text_box_style(content, font_px)>
+        <div class="sursum-lines" style=text_box_style(content, font_px)>
             {lines.into_iter().map(|line| view! { <div class="sursum-line">{line}</div> }).collect_view()}
         </div>
     }

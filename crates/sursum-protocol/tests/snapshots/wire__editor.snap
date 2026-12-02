@@ -14,7 +14,6 @@ expression: "(draft, preview, outcomes)"
   {
     "deck": {
       "deck_id": "0123456789abcdef",
-      "fit_group": "0123456789abcdef",
       "item_id": "item-1",
       "title": "Kiedy ranne wstają zorze",
       "slides": [
@@ -92,6 +91,19 @@ expression: "(draft, preview, outcomes)"
           }
         }
       ]
+    },
+    "fit": {
+      "font_px": 84,
+      "wrapped": null
+    },
+    "layout": {
+      "content": {
+        "x": 48,
+        "y": 48,
+        "width": 1824,
+        "height": 984
+      },
+      "masks": []
     },
     "warnings": [
       {

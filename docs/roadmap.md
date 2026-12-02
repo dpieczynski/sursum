@@ -490,7 +490,21 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
 - [x] ADR 0021: the remote joins the WebKit API contract of ADR 0015
 - Removed with ADR 0023: the minimum iPadOS version, the iPad Simulator workflow (written, never run), the real-device checklist and the guide section
 
+## T1 — From the technology review (2026-12-02)
+
+- [ ] Text fitting on the server (ADR 0031): `sursum_core::fit` chooses each deck's font size (and,
+  below 36 px, its line breaks) from the bundled Lato's glyph metrics (harfrust, wuff); `LiveSlide`
+  and `DraftPreview` carry `TextFit`; `sursum-slide` measures nothing; `upcoming` and `fit_group`
+  removed, `PROTOCOL_VERSION` 3. The new end-to-end test passes with the screen on Chromium and
+  WPE 2.54 and the remote on Chromium and WebKitGTK (every row within 0.005 % of the server's
+  width). ⚠ Not yet seen on the pilot Pi: WPE on its DRM platform (the tests use the headless one)
+
 ## Later
+
+- Decide whether the screen and every preview should draw with one consistent rendering engine
+  (ADR 0031): today the screen is WPE WebKit and the remotes Blink or WebKitGTK, and a native screen
+  renderer (item B of the technology review) would widen that gap. Options: one engine everywhere,
+  or previews rendered by the server.
 
 M6 optional HTTPS (device CA) + PWA + wake lock · an x86_64 mini-PC image (`mkosi` +
 `systemd-sysupdate`) ·

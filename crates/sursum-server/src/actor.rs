@@ -5,10 +5,12 @@
 //! them one at a time, saves the program position and publishes whole snapshots through
 //! `watch` channels. A slow client simply skips intermediate snapshots.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use sursum_core::fit::{Typeface, fit_deck};
 use sursum_core::layout;
 use sursum_core::model::{ItemKind, ServiceSet, SetItem, Song};
 use sursum_core::program::{Context, Live, Outcome, Program, Rejection};
@@ -16,9 +18,9 @@ use sursum_core::search::SearchIndex;
 use sursum_core::slides::SlideRules;
 use sursum_core::versions::VersionId;
 use sursum_protocol::{
-    ClientId, CmdOutcome, Command, Deck, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide, Overlay,
-    Rect, RemoteState, Rev, SaveOutcome, ScreenLayout, ScreenProfile, ScreenState, SetId, SetItemView,
-    SetView, SongDraft, SongId, SongSummary,
+    ClientId, CmdOutcome, Command, Deck, DeckId, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide,
+    Overlay, Rect, RemoteState, Rev, SaveOutcome, ScreenLayout, ScreenProfile, ScreenState, SetId,
+    SetItemView, SetView, SongDraft, SongId, SongSummary, TextFit,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -64,6 +66,14 @@ impl StateHandle {
         let (reply, draft) = oneshot::channel();
         self.requests.send(Request::Draft { song_id, reply }).await.ok()?;
         draft.await.ok().flatten()
+    }
+
+    /// The slides a draft would produce, fitted to the screen's current content rectangle
+    /// (nothing is saved). `None` only while the server shuts down.
+    pub async fn preview(&self, draft: SongDraft) -> Option<sursum_protocol::DraftPreview> {
+        let (reply, preview) = oneshot::channel();
+        self.requests.send(Request::Preview { draft, reply }).await.ok()?;
+        preview.await.ok()
     }
 
     /// Stores imported songs (after a backup) and reloads the library.
@@ -223,6 +233,10 @@ enum Request {
         song_id: SongId,
         reply: oneshot::Sender<Option<SongDraft>>,
     },
+    Preview {
+        draft: SongDraft,
+        reply: oneshot::Sender<sursum_protocol::DraftPreview>,
+    },
     SaveSong {
         draft: SongDraft,
         reply: oneshot::Sender<SaveOutcome>,
@@ -317,6 +331,9 @@ pub fn spawn(config: &Config, database: Database, platform: &dyn Platform) -> an
                     }
                     Request::Draft { song_id, reply } => {
                         let _ = reply.send(state.draft(&song_id));
+                    }
+                    Request::Preview { draft, reply } => {
+                        let _ = reply.send(state.preview(&draft));
                     }
                     Request::SongsInReview { reply } => {
                         let _ = reply.send(state.songs_in_review());
@@ -493,6 +510,11 @@ struct AppState {
     end_of_item: EndOfItem,
     transition_ms: u32,
     rules: SlideRules,
+    /// The slide font, for choosing font sizes (ADR 0031).
+    typeface: Typeface,
+    /// Fits already chosen, by deck and content rectangle: every snapshot carries the live and
+    /// the next deck's fit, and a long deck is measured once instead of at every snapshot.
+    fits: RefCell<HashMap<(DeckId, Rect), TextFit>>,
     boot_id: Option<String>,
     database: Database,
 }
@@ -554,6 +576,8 @@ impl AppState {
             end_of_item,
             transition_ms: config.transition_ms,
             rules: SlideRules::default(),
+            typeface: crate::typeface::load().context("reading the bundled slide font")?,
+            fits: RefCell::new(HashMap::new()),
             boot_id: platform.boot_id(),
             database,
         };
@@ -1093,6 +1117,10 @@ impl AppState {
         Some(editor::draft_of(song, &version))
     }
 
+    fn preview(&self, draft: &SongDraft) -> sursum_protocol::DraftPreview {
+        editor::preview(draft, &self.layout, &self.typeface)
+    }
+
     /// Saves a draft as a new version built on the one the editor loaded (ADR 0025); refused if
     /// that version was replaced meanwhile. The program keeps its frozen deck until the next
     /// navigation (ADR 0005).
@@ -1245,8 +1273,7 @@ impl AppState {
     fn screen_state(&self) -> ScreenState {
         ScreenState {
             rev: self.rev,
-            live: self.program.live.as_ref().map(live_slide),
-            upcoming: self.upcoming_deck(),
+            live: self.program.live.as_ref().map(|live| self.live_slide(live)),
             overlay: self.program.overlay,
             transition_ms: self.transition_ms,
             layout: self.layout.clone(),
@@ -1268,7 +1295,7 @@ impl AppState {
         RemoteState {
             rev: self.rev,
             program: self.screen_state(),
-            next: next.as_ref().map(live_slide),
+            next: next.as_ref().map(|live| self.live_slide(live)),
             active_set: self.sets.active().map(|set| self.set_view(set)),
             sets: self.sets.summaries(&self.set_reviews),
             can_undo: self.sets.can_undo(),
@@ -1340,14 +1367,31 @@ impl AppState {
         }
     }
 
-    /// The deck of the item after the live one, so the screen can fit it in advance.
-    fn upcoming_deck(&self) -> Option<Deck> {
-        let set = self.sets.active()?;
-        let next_index = match &self.program.live {
-            Some(live) => set.position(&live.item_id)? + 1,
-            None => 0,
-        };
-        compile_item(&self.songs, self.rules, set.items.get(next_index)?)
+    /// A live position as the clients get it, with its deck fitted to the content rectangle.
+    fn live_slide(&self, live: &Live) -> LiveSlide {
+        LiveSlide {
+            deck: live.deck.clone(),
+            slide_index: live.slide_index as u32,
+            gap: live.gap,
+            fit: self.fit(&live.deck),
+        }
+    }
+
+    /// The fit of `deck` in the current content rectangle, from the cache when it was chosen
+    /// before. A deck id is a hash of everything drawn, so an edited song is a new entry; the
+    /// cache is emptied when it grows past a service's worth of decks.
+    fn fit(&self, deck: &Deck) -> TextFit {
+        let key = (deck.deck_id.clone(), self.layout.content);
+        if let Some(fit) = self.fits.borrow().get(&key) {
+            return fit.clone();
+        }
+        let fit = fit_deck(deck, self.layout.content, &self.typeface);
+        let mut fits = self.fits.borrow_mut();
+        if fits.len() >= FIT_CACHE_DECKS {
+            fits.clear();
+        }
+        fits.insert(key, fit.clone());
+        fit
     }
 }
 
@@ -1448,6 +1492,9 @@ fn new_item_id() -> ItemId {
     ItemId(format!("item-{}", uuid::Uuid::new_v4()))
 }
 
+/// How many fitted decks the state keeps (`AppState::fit`): more than a service shows.
+const FIT_CACHE_DECKS: usize = 64;
+
 /// The settings key holding the active set.
 const ACTIVE_SET_KEY: &str = "active_set";
 /// Settings key of what "next" does after an item's last slide.
@@ -1465,10 +1512,6 @@ const UNCALIBRATED: ScreenProfile =
 /// Compiles the deck for a set item.
 fn compile_item(songs: &HashMap<SongId, Song>, rules: SlideRules, item: &SetItem) -> Option<Deck> {
     sursum_core::slides::compile_item(item, |song_id| songs.get(song_id), rules)
-}
-
-fn live_slide(live: &Live) -> LiveSlide {
-    LiveSlide { deck: live.deck.clone(), slide_index: live.slide_index as u32, gap: live.gap }
 }
 
 /// The layout for a profile, or the plain safe area if the profile is invalid (logged).
@@ -1662,5 +1705,40 @@ mod tests {
         assert_eq!(state.sets.active_id(), Some(&chosen));
         drop(state);
         assert_eq!(load(dir.path(), installation).sets.active_id(), Some(&chosen));
+    }
+
+    #[test]
+    fn the_live_deck_is_fitted_to_the_content_rectangle_and_refitted_when_it_changes() {
+        let (_dir, mut state) = started();
+        applied(&mut state, &Command::GoToItemNumber { number: 2 });
+        applied(&mut state, &Command::Next);
+        let screen = state.screen_state();
+        let live = screen.live.expect("a live slide");
+        assert_eq!(live.fit, fit_deck(&live.deck, screen.layout.content, &state.typeface));
+        let next = state.remote_state().next.expect("a next slide");
+        assert_eq!(next.fit, fit_deck(&next.deck, screen.layout.content, &state.typeface));
+
+        // A zone takes most of the width: the same frozen deck gets smaller text.
+        let zone = sursum_protocol::ExclusionZone {
+            name: "Filar".into(),
+            rect: Rect::new(0, 0, 1200, 1080),
+            mask: sursum_protocol::MaskMode::Black,
+        };
+        let profile =
+            ScreenProfile { safe_area: sursum_protocol::Insets::uniform(48), exclusions: vec![zone] };
+        applied(&mut state, &Command::SetScreenProfile { profile });
+        let narrow = state.screen_state().live.expect("a live slide");
+        assert_eq!(narrow.deck, live.deck);
+        assert!(narrow.fit.font_px < live.fit.font_px, "{:?} vs {:?}", narrow.fit, live.fit);
+    }
+
+    #[test]
+    fn the_editor_preview_is_fitted_like_the_screen() {
+        let (_dir, state) = started();
+        let draft =
+            SongDraft { title: "Próba".into(), lyrics: "[V1]\n Krótko".into(), ..SongDraft::default() };
+        let preview = state.preview(&draft);
+        assert_eq!(preview.fit, fit_deck(&preview.deck, state.layout.content, &state.typeface));
+        assert_eq!(preview.layout, state.layout, "the layout it was fitted for");
     }
 }

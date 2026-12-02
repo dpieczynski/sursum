@@ -22,6 +22,10 @@ image.workspace = true
 
 [dev-dependencies]
 zip.workspace = true
+# The server's own text measure, to compare with what each engine draws (ADR 0031).
+sursum-core.workspace = true
+sursum-server.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

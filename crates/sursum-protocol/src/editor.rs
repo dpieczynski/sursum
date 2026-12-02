@@ -5,7 +5,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ItemId, SongId};
-use crate::slide::Deck;
+use crate::layout::ScreenLayout;
+use crate::slide::{Deck, TextFit};
 use crate::state::SetItemKind;
 
 /// A song in the editor's text form.
@@ -29,6 +30,11 @@ pub struct SongDraft {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftPreview {
     pub deck: Deck,
+    /// How the deck's text is drawn in the device's current content rectangle.
+    pub fit: TextFit,
+    /// The screen layout `fit` was chosen for. The editor draws the preview in it, so a preview
+    /// answered just before a recalibration never shows its size in the new, other rectangle.
+    pub layout: ScreenLayout,
     pub warnings: Vec<MarkupWarning>,
 }
 

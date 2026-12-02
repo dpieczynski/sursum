@@ -4,8 +4,8 @@ All tests are Rust; no Node or Python is needed.
 
 | Command | Runs |
 |---|---|
-| `just test` | unit + integration tests (native), incl. pure frontend logic (`fit_font_size`, backoff, labels) |
-| `just test-wasm` | `wasm-bindgen-test` in Chromium (via the chromedriver container): DOM measuring of `fit_deck` — chosen size fits and is the largest, longer lines/narrower areas shrink, one size per deck, independent of stage scaling; a preview or screen unmounted mid-work does not panic or cache a wrong size, and a snapshot during the screen's frame wait wins |
+| `just test` | unit + integration tests (native), incl. text fitting with the bundled font (`sursum_core::fit`) and pure frontend logic (backoff, labels) |
+| `just test-wasm` | `wasm-bindgen-test` in Chromium (via the chromedriver container): a preview or screen unmounted mid-work does not panic, and a snapshot during the screen's frame wait wins |
 | `just e2e` | builds the web apps and an `e2e-hooks` server, then WebDriver tests: all on Chromium, then the suites whose screen follows `SURSUM_E2E_BROWSER` (`screen`, `remote`) on WPE WebKit, then the remote suites with the remotes on WebKitGTK (ADR 0021) |
 | `just lint` | rustfmt, leptosfmt, clippy `-D warnings` (native, `wasm32-unknown-unknown`, and the desktop program's Windows window), SPDX check, cargo-deny |
 | `just desktop-smoke` | starts the desktop program with an empty data folder until the remote in its window connects (needs a display; CI uses `dbus-run-session -- xvfb-run -a`) |
@@ -49,19 +49,20 @@ started them another way).
 
 - **Rust unit tests** (`sursum-protocol`, `sursum-core`, `sursum-formats`): OpenSong parser edge
   cases, slide compiler, program state machine (bounds, ghost position, live edits, overlay,
-  `Stale` rule), Polish normalization and ranking, `content_region`, library merge, CEC/PJLink
+  `Stale` rule), Polish normalization and ranking, `content_region`, text fitting (`fit_deck` with the bundled Lato: the chosen size fits and is the
+  largest, longer lines and narrower areas shrink, one size per deck, kerning and Polish letters
+  measured, long lines broken into rows below 36 px), library merge, CEC/PJLink
   encoding. `proptest` for invariants (set operations, navigation bounds, layout never intersects
   a zone, `fit_font_size` monotonicity). `insta` JSON snapshots of protocol messages.
 - **Protocol integration tests** (`sursum-server/tests`, tokio-tungstenite): server on port 0 with
   a `tempfile` data dir; hello/snapshot, commands, two remotes, rejected `Origin`, missing cookie,
   PIN rate limit, restart with the same/different `boot_id` (injected `Platform`), abort during a
   write, system update signature, trial and rollback with the database copy.
-- **WASM tests** (`just test-wasm`: `wasm-bindgen-test` with `chromium-driver`, Chromium only): DOM
-  measuring in `fit_deck` (`crates/sursum-slide/tests/dom.rs`: the chosen size fits and is the
-  largest, one size per deck, same result in a scaled and an unscaled stage), and late work of
-  unmounted components (`tests/unmount.rs`: `SlidePreview` and `LayeredStage` do not panic on
-  their disposed signals, a preview unmounted while fonts load does not cache the largest size, a
-  snapshot arriving while the screen waits for a frame skips the stale slide). The pure parts of
+- **WASM tests** (`just test-wasm`: `wasm-bindgen-test` with `chromium-driver`, Chromium only): late
+  work of unmounted components (`crates/sursum-slide/tests/unmount.rs`: `SlidePreview` and
+  `LayeredStage` do not panic on their disposed signals, a snapshot arriving while the screen
+  waits for a frame skips the stale slide). Nothing in the browser measures text any more (ADR
+  0031). The pure parts of
   `sursum-client` (backoff) are native unit tests; fonts/images before a crossfade and reconnecting
   are covered by the WebDriver tests, not here.
 - **WebDriver end-to-end** (`e2e/`, crate `sursum-e2e`, thirtyfour 0.38, classic WebDriver only): the
@@ -70,7 +71,8 @@ started them another way).
   WebKitGTK (remote); Firefox and Safari are not in the harness. Key tests:
   black first frame (server delays the WASM); editing the set never changes the screen (`data-deck-id`, `data-slide-key`, `data-transitions`); last slide stays when the harness stops the server
   and reconnect has no transition; one font size per
-  song; preview matches screen; black in one tap; hold-to-delete + undo; pedal keys via WebDriver
+  song; text drawn at the server's size fits on the screen and in the preview, every row as wide as
+  the server measured it (ADR 0031); black in one tap; hold-to-delete + undo; pedal keys via WebDriver
   key actions; a scripted second remote changing the screen during a hold; two browser remotes
   pressing "next" at once (the second, frozen while the first presses, gets the Stale toast and
   the screen advances once); text never enters an exclusion zone; display power with the
@@ -80,14 +82,15 @@ started them another way).
   input in a script; for the restore the harness plays systemd (`Server::start_supervised` sets
   `NOTIFY_SOCKET`, waits for the server to exit and starts it again).
 - **The screen's engine (ADR 0015, ADR 0027)**: the suites whose screen follows
-  `SURSUM_E2E_BROWSER` (`screen`, and `remote` for the preview and the cross-engine checks) also
+  `SURSUM_E2E_BROWSER` (`screen`, and `remote` for the preview and the text-fit checks) also
   run **blocking** on WPE WebKit 2.54 with WebKit's own MiniBrowser, the device's browser:
   `WPEWebDriver` starts `MiniBrowser --automation --headless --bg-color=black --size=1920x1080`
   (black first frame, crossfade/no crossfade on reconnect, last slide kept, one font size per
   song, exclusion zones, set edits not affecting the screen), using classic WebDriver only (no
   CDP). MiniBrowser takes its size only from `--size`; WebDriver cannot resize it. The
-  `wasm-bindgen-test` suite of `sursum-slide` runs on Chromium only. A cross-engine test compares
-  the fitted font size and line count between WPE (screen) and Chromium (remote). The engine is
+  `wasm-bindgen-test` suite of `sursum-slide` runs on Chromium only. The text-fit test checks that
+  WPE draws the server's rows at its size without overflow (it replaced the cross-engine test of
+  ADR 0015, ADR 0031). The engine is
   Debian forky's amd64 build of the same source package the device rebuilds for trixie
   (`e2e/wpe.Containerfile`, its own image: forky's packages need forky's libc); forky follows sid,
   so these tests can run a newer WPE than the device until the device is rebuilt.

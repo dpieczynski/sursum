@@ -87,15 +87,19 @@ active set (switching sets leaves the program alone, ADR 0005).
   Interrupted transitions call `Animation.finish()`; only the newest state is drawn. With
   nothing live (a server that could not restore the position) both layers are hidden: black.
 - Black/logo overlay above everything; masks for exclusion zones below the overlay.
-- One text style for every screen (`sursum-slide/src/theme.rs`: centred white Lato Bold, 36 to
-  120 px); it is drawing, not data, so it is not in the snapshot.
-- One font size per song (`fit_group`): binary search over integer px, **no line wrapping**
-  first (lines come from the server), wrapping only if the minimum size does not fit.
-- The remote preview uses the same `sursum-slide` Leptos components, CSS, fonts and stage. The
-  remotes do not share one engine with the screen: the screen is WPE WebKit (ADR 0027), the
-  remotes Blink on Android and Windows, WebKit in the Linux desktop window (ADRs 0020, 0021). A
-  cross-engine test keeps the fitted font size within 1 px and the line count equal between WPE
-  WebKit and Chromium.
+- One text style for every screen (`sursum-slide/src/theme.rs`: centred white Lato Bold); it is
+  drawing, not data, so it is not in the snapshot.
+- One font size per deck, chosen **on the server** (`sursum_core::fit`, ADR 0031) with the glyph
+  metrics of the same Lato files the pages load (shaped with harfrust): binary search over integer
+  px from 36 to 120, **no line wrapping** (lines come from the slide compiler); only if 36 px is
+  too wide does the server break long lines into rows. The result travels as `LiveSlide.fit`;
+  browsers only draw it and never measure text.
+- The remote preview uses the same `sursum-slide` Leptos components, CSS, fonts and stage, and the
+  same `fit`. The remotes do not share one engine with the screen: the screen is WPE WebKit (ADR
+  0027), the remotes Blink on Android and Windows, WebKit in the Linux desktop window (ADRs 0020,
+  0021). An end-to-end test checks that text drawn at the server's size fits on the screen and in
+  the preview in each of those engines; whether to draw everything with one engine is open (ADR
+  0031, roadmap "Later").
 
 ## The remote (ADR 0017)
 

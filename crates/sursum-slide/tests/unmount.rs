@@ -2,9 +2,9 @@
 //! Components that outlive nothing (`just test-wasm`): on the remote a preview is mounted and
 //! unmounted many times (every editor preview refresh), and work it started may finish after it is
 //! gone. A panic in WebAssembly leaves the whole remote dead until a reload, so such late work must
-//! notice that its signals were disposed instead of reading them, and must not leave wrong results
-//! behind (a font size measured in a detached element). The screen's transition loop gets the same
-//! treatment, and a snapshot that arrives while it waits for a frame wins over the one it carries.
+//! notice that its signals were disposed instead of reading them. The screen's transition loop
+//! (waiting for the font, a picture or a frame) gets the same treatment, and a snapshot that
+//! arrives while it waits for a frame wins over the one it carries.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -15,9 +15,8 @@ use std::time::Duration;
 use leptos::prelude::*;
 use sursum_protocol::{
     Deck, DeckId, ItemId, LiveSlide, Overlay, Rect, Rev, ScreenLayout, ScreenState, Slide, SlideBody,
-    SlideKey, SlidePart,
+    SlideKey, SlidePart, TextFit,
 };
-use sursum_slide::fit::fit_deck;
 use sursum_slide::{LayeredStage, PreviewData, SlidePreview};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -71,21 +70,7 @@ fn container() -> web_sys::HtmlElement {
     element
 }
 
-/// A measurer inside an unscaled stage, like the one `SlidePreview` and `LayeredStage` use.
-fn measurer() -> web_sys::HtmlElement {
-    add_slide_css();
-    let document = document();
-    let stage: web_sys::HtmlElement = document.create_element("div").unwrap().dyn_into().unwrap();
-    stage.set_class_name("sursum-stage");
-    let measurer: web_sys::HtmlElement = document.create_element("div").unwrap().dyn_into().unwrap();
-    measurer.set_class_name("sursum-layer sursum-measure");
-    stage.append_child(&measurer).unwrap();
-    document.body().unwrap().append_child(&stage).unwrap();
-    measurer
-}
-
-/// A deck in its own fit group (so nothing comes from the fit cache) with two slides of long lines:
-/// the right size is well below the largest, which is what a detached measurer would report.
+/// A deck of two slides with long lines.
 fn deck(group: &str) -> Deck {
     let lines = vec!["Synthetic line that is long enough to need a smaller size on the screen".to_owned(); 8];
     let slide = |index: usize| Slide {
@@ -95,7 +80,6 @@ fn deck(group: &str) -> Deck {
     };
     Deck {
         deck_id: DeckId(group.to_owned()),
-        fit_group: group.to_owned(),
         item_id: ItemId::from("item"),
         title: group.to_owned(),
         slides: vec![slide(0), slide(1)],
@@ -106,22 +90,34 @@ fn whole_scene() -> ScreenLayout {
     ScreenLayout { content: Rect::SCENE, masks: Vec::new() }
 }
 
+/// A live position with the size a server would send.
+fn live(deck: Deck, slide_index: u32) -> LiveSlide {
+    LiveSlide { deck, slide_index, gap: false, fit: TextFit { font_px: 52, wrapped: None } }
+}
+
 fn preview_data(group: &str) -> PreviewData {
-    PreviewData { live: LiveSlide { deck: deck(group), slide_index: 0, gap: false }, layout: whole_scene() }
+    PreviewData { live: live(deck(group), 0), layout: whole_scene() }
 }
 
 /// What the screen gets when slide `slide_index` of `deck` is live, cut without a crossfade.
 fn snapshot(deck: &Deck, slide_index: u32) -> ScreenState {
     ScreenState {
         rev: Rev(slide_index + 1),
-        live: Some(LiveSlide { deck: deck.clone(), slide_index, gap: false }),
-        upcoming: None,
+        live: Some(live(deck.clone(), slide_index)),
         overlay: Overlay::None,
         transition_ms: 0,
         layout: whole_scene(),
         calibration: None,
         logo: None,
     }
+}
+
+/// Waits until the slide font has loaded (or failed to), as the screen does before showing text.
+async fn fonts_loaded() {
+    add_slide_css();
+    let fonts = document().fonts();
+    let _ = wasm_bindgen_futures::JsFuture::from(fonts.load_with_text("700 100px \"Lato\"", "AĄ")).await;
+    let _ = wasm_bindgen_futures::JsFuture::from(fonts.ready().unwrap()).await;
 }
 
 /// Resolves after one turn of the microtask queue.
@@ -139,7 +135,7 @@ async fn sleep_ms(ms: u64) {
 const TURNS: u32 = 40;
 
 #[wasm_bindgen_test]
-async fn a_preview_unmounted_while_it_measures_does_not_panic_or_spoil_the_size() {
+async fn a_preview_unmounted_right_after_mounting_does_not_panic() {
     watch_panics();
     for turns in 0..TURNS {
         let parent = container();
@@ -155,14 +151,6 @@ async fn a_preview_unmounted_while_it_measures_does_not_panic_or_spoil_the_size(
     }
     sleep_ms(200).await;
     assert!(!panicked(), "late work of an unmounted preview panicked");
-
-    // A size measured in a detached element would be the largest and stay cached for the song.
-    let measurer = measurer();
-    let right = fit_deck(&deck("unmount-fresh"), Rect::SCENE, &measurer).await;
-    for turns in 0..TURNS {
-        let fit = fit_deck(&deck(&format!("unmount-{turns}")), Rect::SCENE, &measurer).await;
-        assert_eq!(fit, right, "the song unmounted after {turns} turns keeps a wrong size");
-    }
 }
 
 #[wasm_bindgen_test]
@@ -192,8 +180,9 @@ async fn a_screen_unmounted_during_a_transition_does_not_panic() {
 async fn a_snapshot_arriving_while_the_screen_waits_for_a_frame_wins() {
     watch_panics();
     let deck = deck("frame-window");
-    // Fitted in advance, so the transition goes straight to the frame it waits for (16 ms).
-    let _ = fit_deck(&deck, Rect::SCENE, &measurer()).await;
+    // The font is loaded in advance, so the transition goes straight to the frame it waits for
+    // (16 ms).
+    fonts_loaded().await;
     let state = RwSignal::new(None::<ScreenState>);
     let parent = container();
     let _mounted = leptos::mount::mount_to(parent.clone(), move || {

@@ -22,6 +22,7 @@ sursum-protocol.workspace = true
 sursum-core.workspace = true
 sursum-formats.workspace = true
 sha2.workspace = true
+wuff.workspace = true
 uuid.workspace = true
 getrandom.workspace = true
 ed25519-dalek.workspace = true

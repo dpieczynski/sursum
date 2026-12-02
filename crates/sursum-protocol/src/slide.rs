@@ -5,15 +5,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AssetId, DeckId, ItemId, SlideKey};
 
+/// Line height of slide text in thousandths of the font size (1250 = 1.25). The server fits text
+/// with it and the renderers draw with it, so both sides read this one number (ADR 0031).
+pub const LINE_HEIGHT_PERMILLE: u32 = 1250;
+
 /// All slides of one set item (e.g. a whole song), compiled by the server.
 ///
-/// The screen fits one font size to the whole deck (`fit_group`), so the size does not jump
-/// between verses.
+/// Its text is drawn in one font size for the whole deck (see [`TextFit`]), so the size does not
+/// jump between verses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deck {
     pub deck_id: DeckId,
-    /// Slides sharing a fit group share one font size.
-    pub fit_group: String,
     pub item_id: ItemId,
     /// Title shown in the remote (never on the screen).
     pub title: String,
@@ -91,4 +93,18 @@ pub enum SlideBody {
     Text { title: Option<String>, lines: Vec<String> },
     /// An image, e.g. a poster: always whole, inside the content area, on black.
     Image { asset_id: AssetId },
+}
+
+/// How a deck's text is drawn in one content rectangle, chosen by the server from the bundled
+/// font's glyph metrics (ADR 0031). Renderers only draw it: they never measure text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextFit {
+    /// Font size in scene pixels, the same for every slide of the deck: the largest at which
+    /// every line fits on one row, or the smallest size when even that is too wide.
+    pub font_px: u32,
+    /// The rows of every slide, index for index with [`Deck::slides`], when even the smallest
+    /// size was too wide and the server broke long lines; each row is drawn as one line. `None`,
+    /// the usual case, draws every line of a slide as one row.
+    #[serde(default)]
+    pub wrapped: Option<Vec<Vec<String>>>,
 }

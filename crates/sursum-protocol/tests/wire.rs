@@ -8,7 +8,6 @@ use sursum_protocol::*;
 fn sample_deck() -> Deck {
     Deck {
         deck_id: DeckId::from("0123456789abcdef"),
-        fit_group: "0123456789abcdef".to_owned(),
         item_id: ItemId::from("item-1"),
         title: "Kiedy ranne wstają zorze".to_owned(),
         slides: vec![
@@ -57,11 +56,23 @@ fn sample_deck() -> Deck {
     }
 }
 
+/// The usual fit: one size, every line one row.
+fn sample_fit() -> TextFit {
+    TextFit { font_px: 84, wrapped: None }
+}
+
+/// The fallback: the smallest size, with a long line broken into rows (one entry per slide).
+fn wrapped_fit() -> TextFit {
+    TextFit {
+        font_px: 36,
+        wrapped: Some(vec![vec!["Kiedy ranne".to_owned(), "wstają zorze,".to_owned()], vec![]]),
+    }
+}
+
 fn sample_screen() -> ScreenState {
     ScreenState {
         rev: Rev(7),
-        live: Some(LiveSlide { deck: sample_deck(), slide_index: 0, gap: false }),
-        upcoming: None,
+        live: Some(LiveSlide { deck: sample_deck(), slide_index: 0, gap: false, fit: sample_fit() }),
         overlay: Overlay::Black,
         transition_ms: 250,
         layout: ScreenLayout {
@@ -181,7 +192,7 @@ fn sample_remote_state() -> RemoteState {
     RemoteState {
         rev: Rev(7),
         program: sample_screen(),
-        next: Some(LiveSlide { deck: sample_deck(), slide_index: 0, gap: true }),
+        next: Some(LiveSlide { deck: sample_deck(), slide_index: 0, gap: true, fit: wrapped_fit() }),
         active_set: Some(SetView {
             set_id: SetId::from("set"),
             name: "Msza".into(),
@@ -603,6 +614,8 @@ fn editor() {
     let warning = |line, code, detail: &str| MarkupWarning { line, code, detail: detail.into() };
     let preview = DraftPreview {
         deck: sample_deck(),
+        fit: sample_fit(),
+        layout: ScreenLayout { content: Rect::new(48, 48, 1824, 984), masks: Vec::new() },
         warnings: vec![
             warning(Some(1), MarkupWarningCode::LinesBeforeFirstSection, ""),
             warning(Some(7), MarkupWarningCode::DuplicateSection, "V1"),
