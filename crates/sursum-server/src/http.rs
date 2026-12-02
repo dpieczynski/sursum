@@ -915,7 +915,9 @@ async fn serve<A: Embed>(app: &App, path: &str, request: &HeaderMap) -> Option<R
 /// The answer for an embedded file: its copy from `C` in a coding the request accepts, or the
 /// file as it is. `index.html` is never cached (it names the hashed assets); the hashed assets
 /// Trunk produces are cached for a long time. A file that has copies says `Vary:
-/// Accept-Encoding`, so a cache never hands a brotli copy to a client that asked for gzip.
+/// Accept-Encoding`, so a cache never hands a brotli copy to a client that asked for gzip. A
+/// request that refuses the file as it is and every coding it has gets 406 Not Acceptable (no
+/// browser sends that).
 fn embedded_response<C: Embed>(path: &str, file: EmbeddedFile, request: &HeaderMap) -> Option<Response> {
     // Several header lines are one comma-separated list (RFC 9110 §5.3).
     let accept_encoding = request
@@ -924,7 +926,13 @@ fn embedded_response<C: Embed>(path: &str, file: EmbeddedFile, request: &HeaderM
         .filter_map(|value| value.to_str().ok())
         .collect::<Vec<_>>()
         .join(",");
-    let chosen = precompressed::choose::<C>(&file.metadata.sha256_hash(), file.data, &accept_encoding);
+    let Some(chosen) = precompressed::choose::<C>(&file.metadata.sha256_hash(), file.data, &accept_encoding)
+    else {
+        let offered = "Available as it is (identity), gzip or br; Accept-Encoding refused all of them.\n";
+        let mut response = (StatusCode::NOT_ACCEPTABLE, offered).into_response();
+        response.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        return Some(response);
+    };
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let cache = if path == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" };
     let mut response = chosen.body.into_response();
@@ -1098,6 +1106,42 @@ mod tests {
         let (headers, body) = fetch_with_lines(SCRIPT, &["br;q=0", "gzip;q=0"]).await;
         assert!(headers.get(header::CONTENT_ENCODING).is_none());
         assert_eq!(body, TestWeb::get(SCRIPT).unwrap().data.as_ref());
+    }
+
+    /// The status, the headers and the body for `path` and this `Accept-Encoding`.
+    async fn status_of(path: &str, accept_encoding: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = HeaderMap::new();
+        request.insert(header::ACCEPT_ENCODING, HeaderValue::from_str(accept_encoding).unwrap());
+        let response = embedded_response::<TestCopies>(path, TestWeb::get(path).unwrap(), &request).unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, headers, body.to_vec())
+    }
+
+    #[tokio::test]
+    async fn refusing_the_file_as_it_is_still_gets_an_accepted_copy() {
+        let (status, headers, _) = status_of(SCRIPT, "gzip, identity;q=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        let (status, headers, _) = status_of(SCRIPT, "br, *;q=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_ENCODING], "br");
+    }
+
+    #[tokio::test]
+    async fn refusing_everything_available_is_not_acceptable() {
+        for accept in ["identity;q=0, *;q=0", "*;q=0", "deflate, identity;q=0", "zstd, *;q=0"] {
+            let (status, headers, body) = status_of(SCRIPT, accept).await;
+            assert_eq!(status, StatusCode::NOT_ACCEPTABLE, "for {accept:?}");
+            assert_eq!(headers[header::VARY], "accept-encoding");
+            assert!(headers.get(header::CONTENT_ENCODING).is_none());
+            assert!(String::from_utf8(body).unwrap().contains("gzip"), "the answer names what there is");
+        }
+        // A file without copies has only itself to offer.
+        let (status, _, _) = status_of("short.txt", "gzip, identity;q=0").await;
+        assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
+        let (status, _, body) = status_of("short.txt", "gzip, identity;q=0.5").await;
+        assert_eq!((status, body.as_slice()), (StatusCode::OK, b"ok\n".as_slice()));
     }
 
     #[tokio::test]
