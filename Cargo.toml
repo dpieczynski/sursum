@@ -2,7 +2,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/remote", "e2e"]
-# Native crates only. The apps are built for wasm32 by Trunk (`just build`).
+# Native crates only. The remote is built for wasm32 by Trunk (`just build`).
 default-members = [
     "crates/sursum-protocol",
     "crates/sursum-core",
@@ -59,7 +59,7 @@ encoding_rs = "0.8.44"
 # Text fitting on the server (ADR 0031): shaping with the bundled font, and reading its WOFF2 files.
 harfrust = "0.16.2"
 wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
-# Precompressing the embedded web apps at build time (`crates/sursum-server/build.rs`).
+# Precompressing the embedded remote at build time (`crates/sursum-server/build.rs`).
 brotli = { version = "9.1.3", default-features = false, features = ["std"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 
@@ -128,7 +128,7 @@ opt-level = 3
 opt-level = "z"
 
 # Build scripts and their dependencies run unoptimized (and in dev with overflow checks);
-# `sursum-server/build.rs` compresses the web apps with these crates, and brotli at its best
+# `sursum-server/build.rs` compresses the remote with these crates, and brotli at its best
 # quality then needs over a minute for the remote's WebAssembly instead of about 7 seconds.
 [profile.dev.package.brotli]
 opt-level = 3

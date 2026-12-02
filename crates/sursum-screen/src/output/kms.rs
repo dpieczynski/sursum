@@ -382,7 +382,12 @@ fn take_display(card: Card) -> std::io::Result<Display> {
     let mode = choose_mode(current.as_ref().and_then(crtc::Info::mode), info.modes())
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "the display has no modes"))?;
     let (width, height) = mode.size();
-    let buffers = [black_buffer(&card, width, height)?, black_buffer(&card, width, height)?];
+    let first = black_buffer(&card, width, height)?;
+    let second = black_buffer(&card, width, height)?;
+    // Black on the display first. Without DRM master (another program holds the display) this
+    // fails, and nothing has been leaked: the buffers go when the card is closed.
+    card.set_crtc(crtc, Some(first.framebuffer), (0, 0), &[info.handle()], Some(mode))?;
+    let buffers = [first.keep_mapped(&card)?, second.keep_mapped(&card)?];
     let display = Display {
         card,
         connector: info.handle(),
@@ -393,7 +398,6 @@ fn take_display(card: Card) -> std::io::Result<Display> {
         flip_lost: false,
         connected: true,
     };
-    display.set_mode()?;
     Ok(display)
 }
 
@@ -420,16 +424,31 @@ fn choose_mode(current: Option<Mode>, modes: &[Mode]) -> Option<Mode> {
         .or_else(|| modes.first().copied())
 }
 
-/// A black buffer of the mode's size with its framebuffer, mapped for good. The dumb buffer's
-/// handle is leaked (a few bytes per display taken) so its mapping can live as long as the
-/// display; the kernel frees the buffer itself when the card is closed.
-fn black_buffer(card: &Card, width: u16, height: u16) -> std::io::Result<Buffer> {
-    use drm::buffer::Buffer as _;
-    let dumb = card.create_dumb_buffer((u32::from(width), u32::from(height)), DrmFourcc::Xrgb8888, 32)?;
+/// A buffer and its framebuffer, black, not yet taken into use.
+struct NewBuffer {
+    dumb: DumbBuffer,
+    framebuffer: framebuffer::Handle,
+    row: usize,
+}
+
+/// A black buffer of the mode's size with its framebuffer. It is filled through a mapping that
+/// ends here; [`NewBuffer::keep_mapped`] maps it for good once the display is ours.
+fn black_buffer(card: &Card, width: u16, height: u16) -> std::io::Result<NewBuffer> {
+    let mut dumb = card.create_dumb_buffer((u32::from(width), u32::from(height)), DrmFourcc::Xrgb8888, 32)?;
     let framebuffer = card.add_framebuffer(&dumb, 24, 32)?;
-    let pitch = dumb.pitch() as usize;
-    let dumb: &'static mut DumbBuffer = Box::leak(Box::new(dumb));
-    let mut mapping = card.map_dumb_buffer(dumb)?;
-    mapping.as_mut().fill(0);
-    Ok(Buffer { mapping, pitch, row: usize::from(width) * BYTES_PER_PIXEL, framebuffer })
+    card.map_dumb_buffer(&mut dumb)?.as_mut().fill(0);
+    Ok(NewBuffer { dumb, framebuffer, row: usize::from(width) * BYTES_PER_PIXEL })
+}
+
+impl NewBuffer {
+    /// Maps the buffer for as long as the display is used. The dumb buffer's handle is leaked (a
+    /// few bytes, once per display taken, never per failed attempt) so its mapping can live that
+    /// long; the kernel frees the buffer itself when the card is closed.
+    fn keep_mapped(self, card: &Card) -> std::io::Result<Buffer> {
+        use drm::buffer::Buffer as _;
+        let pitch = self.dumb.pitch() as usize;
+        let dumb: &'static mut DumbBuffer = Box::leak(Box::new(self.dumb));
+        let mapping = card.map_dumb_buffer(dumb)?;
+        Ok(Buffer { mapping, pitch, row: self.row, framebuffer: self.framebuffer })
+    }
 }

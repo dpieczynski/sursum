@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sursum-server"
-description = "The sursum server: state actor, HTTP and WebSocket API, embedded web apps."
+description = "The sursum server: state actor, HTTP and WebSocket API, the embedded remote."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

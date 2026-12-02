@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! HTTP routes: the embedded web apps, the WebSocket endpoints and a health check, behind a
+//! HTTP routes: the embedded remote, the WebSocket endpoints and a health check, behind a
 //! guard that only lets local-network clients in.
 
 use std::net::{IpAddr, SocketAddr};
@@ -1001,7 +1001,7 @@ mod tests {
     #[folder = "tests/web"]
     struct TestWeb;
 
-    /// ... and their copies, made by `build.rs` like the apps' ones.
+    /// ... and their copies, made by `build.rs` like the remote's.
     #[derive(Embed)]
     #[folder = "$OUT_DIR/precompressed-test"]
     struct TestCopies;

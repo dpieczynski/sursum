@@ -3,7 +3,7 @@
 //!
 //! - [`actor`]: the single owner of the state; applies commands in one global order.
 //! - [`ws`]: WebSocket endpoints for the screen and the remotes.
-//! - [`http`]: router, embedded web apps, network guard.
+//! - [`http`]: router, the embedded remote, network guard.
 //! - [`db`]: SQLite persistence of the runtime state.
 
 pub mod actor;
@@ -40,7 +40,7 @@ pub use config::Config;
 pub use platform::{Platform, SystemPlatform};
 pub use sursum_protocol::Installation;
 
-/// Build identifier compiled into the server and the web apps; a mismatch makes clients reload.
+/// Build identifier compiled into the server, the remote and the screen; a mismatch makes the remote reload (the screen logs it).
 pub const BUILD_ID: &str = match option_env!("SURSUM_BUILD_ID") {
     Some(id) => id,
     None => env!("CARGO_PKG_VERSION"),

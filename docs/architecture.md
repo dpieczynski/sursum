@@ -37,7 +37,7 @@ is a native program (ADR 0032).
 | `sursum-protocol` | shared serde types (data only) | native + wasm32 |
 | `sursum-core` | domain logic | native (server) |
 | `sursum-formats` | OpenSong import (songs, sets); OpenLyrics export is not built | native |
-| `sursum-server` | axum, WebSocket, SQLite, embedded apps (binary and library) | native |
+| `sursum-server` | axum, WebSocket, SQLite, the embedded remote (binary and library) | native |
 | `sursum-desktop` | the desktop program `sursum`: the server library plus a window, no logic | native (Windows, Linux) |
 | `sursum-font` | the bundled Lato Bold and its shaping, for the server's fitting and the screen's drawing | native |
 | `sursum-screen` | the screen: follows `/ws/screen`, draws on KMS/DRM in software (tiny-skia) | native (Linux; offscreen anywhere) |
@@ -47,12 +47,13 @@ is a native program (ADR 0032).
 
 Shared crates share data, drawing and the font, never domain logic.
 
-The server embeds both apps' `dist` with rust-embed. Its `build.rs` also stores a brotli and a
-gzip copy of every text file (WebAssembly, JS, CSS, HTML), named by the SHA-256 of the original,
-and `http.rs` sends the copy the request's `Accept-Encoding` allows (`Content-Encoding`, `Vary:
-Accept-Encoding`); nothing is compressed while the server runs. Measured on 2026-12-02: WebKit
-2.54 (WPE, WebKitGTK) asks for gzip only, Chromium (so the Android WebView) for brotli only on
-loopback and gzip on a LAN address, so tablets and the screen get gzip and WebView2 in the
+The server embeds the remote's `dist` with rust-embed (the screen is native and loads nothing
+over HTTP but pictures). Its `build.rs` also stores a brotli and a gzip copy of every text file
+(WebAssembly, JS, CSS, HTML), named by the SHA-256 of the original, and `http.rs` sends the copy
+the request's `Accept-Encoding` allows (`Content-Encoding`, `Vary: Accept-Encoding`); nothing is
+compressed while the server runs. Measured on 2026-12-02: WebKit 2.54 (WebKitGTK, the Linux
+program's window) asks for gzip only, Chromium (so the Android WebView) for brotli only on
+loopback and gzip on a LAN address, so tablets and the Linux program get gzip and WebView2 in the
 Windows program brotli.
 
 ## Server state
