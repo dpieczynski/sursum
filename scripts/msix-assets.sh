@@ -16,9 +16,12 @@ mkdir -p "$out"
 render() {
   local size=$1 file=$2
   # Rasterize at the target size (96 dpi draws the 256-unit view box at 256 px) instead of
-  # scaling a bitmap; no time chunks, so the same icon gives the same bytes.
-  magick -background none -density "$((96 * size / 256)).$((96 * size % 256 * 1000 / 256))" "$svg" \
-    -resize "${size}x${size}" -depth 8 -define png:exclude-chunks=date,time,tIME "$out/$file"
+  # scaling a bitmap; no time chunks, so the same icon gives the same bytes. PNG32: 8-bit RGBA
+  # always, never a palette, which ImageMagick would pick for an icon with few colours.
+  local density
+  density=$(printf '%d.%03d' $((96 * size / 256)) $((96 * size % 256 * 1000 / 256)))
+  magick -background none -density "$density" "$svg" \
+    -resize "${size}x${size}" -define png:exclude-chunks=date,time,tIME "PNG32:$out/$file"
 }
 
 # base name, size at 100 % → scale-100/125/150/200/400.

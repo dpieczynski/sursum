@@ -6,7 +6,8 @@
      Identity: Name, Publisher and PublisherDisplayName must be exactly the values Partner Center
      shows under Product management > Product identity once the name "Sursum" is reserved
      (docs/releasing.md, "Microsoft Store"). Until then they are placeholders: the package builds
-     and installs test-signed in CI, but the Store refuses it.
+     and installs test-signed in CI, but the Store refuses it. If a name other than "Sursum" is
+     reserved, DisplayName (in Properties and in uap:VisualElements) becomes that name too.
 
      A full-trust desktop program (mediumIL, runFullTrust): sursum.exe runs as an ordinary
      process, not in an AppContainer. Windows still redirects its writes to AppData into the

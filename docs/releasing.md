@@ -46,7 +46,11 @@ it yet; the first time needs the steps marked *once*.
    `Package/Identity/Publisher` and `Package/Properties/PublisherDisplayName`. Put them, exactly
    (case matters), into `crates/sursum-desktop/msix/AppxManifest.xml` in place of the
    placeholders (`Sursum.Unreserved`, `CN=Sursum Unreserved`, `Sursum Unreserved`) in a pull
-   request; the next tag builds a package the Store accepts. They are not secret.
+   request; the next tag builds a package the Store accepts. They are not secret. If a name
+   other than **Sursum** was reserved, put it, exactly, into `<DisplayName>` and
+   `uap:VisualElements/@DisplayName` too. Microsoft's identity page requires only the three
+   values above, but a package named differently from its Store listing shows another name in
+   Start than in the Store, and Partner Center may refuse it.
 4. Before the first submission, install a CI build of the package on a real Windows 10 and 11 PC
    (below) and check that the remote connects and the library is in `%USERPROFILE%\Sursum`
    (ADR 0033, "Not verified here").
@@ -76,9 +80,33 @@ it yet; the first time needs the steps marked *once*.
    updates installed copies by itself. Later releases only need a new package (step 2) and,
    if something changed, the listing's "Co nowego".
 
-To install a CI build on a test PC without the Store: enable developer mode, or sign it with a
-throwaway certificate as `scripts/msix-smoke.ps1` does (it is the `desktop-windows` job's
-artifact `sursum-windows-<commit>`).
+To install a CI build on a test PC without the Store (the `desktop-windows` job's artifact
+`sursum-windows-<commit>` contains `msix/sursum.msix`): the package is unsigned, and Windows
+installs an unsigned `.msix` only if its publisher carries Microsoft's special "unsigned" OID
+(Windows 11, `Add-AppxPackage -AllowUnsigned`), which a Store package cannot carry. Developer
+Mode alone does not help. Two ways instead:
+
+- **From the unpacked files** (no certificate, no SDK; ⚠ not yet tried with this package):
+  with Developer Mode on (Settings → For developers), in Windows PowerShell:
+
+  ```powershell
+  Copy-Item sursum.msix sursum.zip
+  Expand-Archive sursum.zip sursum-test
+  Add-AppxPackage -Register .\sursum-test\AppxManifest.xml
+  ```
+
+  Sursum is then in Start, running as a packaged program from that folder (keep the folder
+  until it is removed again).
+- **Signed with a throwaway certificate**, as `scripts/msix-smoke.ps1` does in CI: a
+  self-signed code-signing certificate whose subject equals the manifest's `Publisher`, the
+  package signed with the SDK's `signtool`, and the certificate imported into **Local
+  Machine → Trusted People** (an elevated PowerShell), then `Add-AppxPackage sursum.msix`. The
+  script itself also changes the user's environment; it is meant for throwaway CI runners, so
+  follow its steps by hand rather than running it on your own PC.
+
+Remove the test copy before installing from the Store:
+`Get-AppxPackage Sursum.Unreserved | Remove-AppxPackage` (or the reserved name), and delete
+the certificate from Trusted People if you used one.
 
 ### The listing (Polish)
 
