@@ -135,6 +135,9 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
         broadAccess = LocalNetwork.allowed(this);
+        if (broadAccess) {
+            memory.setRefusedLocalNetwork(false); // allowed while the app was not running
+        }
         askingIsOver = !broadAccess && LocalNetwork.refusedForGood(
                 memory.refusedLocalNetwork(), LocalNetwork.mayAskAgain(this));
         showAccessButtons();
@@ -203,6 +206,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         if (typedWaiting != null) {
             String typed = typedWaiting;
             typedWaiting = null;
+            filledAddress = addressField.getText().toString(); // sent now: show where it goes
             reach(null, typed);
         } else if (!checking) {
             // The refusal text must not outlive the refusal.
@@ -261,7 +265,6 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
             status.setText(R.string.bad_address);
             return;
         }
-        filledAddress = shown; // sent: from now on the app may show where it connects
         releaseAddressField();
         if (!broadAccess) {
             // The picker cannot vouch for a typed address: only the permission reaches it.
@@ -273,8 +276,9 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
             }
             status.setText(R.string.local_network_typed);
             LocalNetwork.ask(this);
-            return;
+            return; // still the operator's: a retry meanwhile must not overwrite it
         }
+        filledAddress = shown; // sent: from now on the app may show where it connects
         reach(null, typed);
     }
 
@@ -385,6 +389,9 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
      */
     @Override
     public void onFound(String found, String byAddress, boolean picked) {
+        if (isDestroyed()) {
+            return; // a pick resolved after the app closed
+        }
         // Without the permission a .local name does not resolve; only the picked device's IP
         // addresses are reachable.
         String byName = broadAccess ? found : null;

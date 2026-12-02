@@ -97,9 +97,10 @@ policy was found; that was wrong.)
 Checked in Android 17 emulators (AOSP x86_64, WebView 145; two instances on one emulated Wi-Fi
 network, one announcing `_sursum._tcp` and serving HTTP; `android/README.md`):
 - Without the permission and without a pick, the WebView never reaches the other host.
-- After choosing it in the picker, still without the permission, the WebView loads its pages,
-  the app's own requests (`HttpURLConnection`, ADR 0028) reach it, the next start loads it at
-  once, and `FLAG_USER_APPROVED_ONLY` finds it again by itself.
+- After choosing it in the picker, still without the permission (before the app's probe below
+  existed), the WebView loads its pages, the app's own requests (`HttpURLConnection`, ADR 0028)
+  reach it, the next start loads it at once, and `FLAG_USER_APPROVED_ONLY` finds it again by
+  itself.
 - `DownloadManager` cannot reach the device on Android 17 in any case (picker grant, permission,
   or targetSdk 36): the system's download process (`android.process.media`, targetSdk 37) holds
   only `INTERNET`.
@@ -128,8 +129,8 @@ network, one announcing `_sursum._tcp` and serving HTTP; `android/README.md`):
   final refusal from a fresh install, an interrupted question or a revoked grant (Android's own
   "may ask again" can be false for each of them). The typed address waits through a refusal, so
   allowing the permission in the settings connects there at once. A device chosen in the picker
-  is connected to at once, even while the address field has focus or a blocked load of the same
-  address hangs. A grant made while the question is open, or in the settings, is picked up
+  is connected to at once, even while the address field has focus or a probe of the same
+  address is running. A grant made while the question is open, or in the settings, is picked up
   when the app returns.
 - **Older Androids (below 17) are unchanged:** no picker, no question, discovery and typed
   addresses as before.
@@ -150,5 +151,9 @@ network, one announcing `_sursum._tcp` and serving HTTP; `android/README.md`):
   inside its own process (open in roadmap A1).
 - JUnit 4 (EPL-1.0) is the first Java dependency; it is only on the test classpath, like the
   Rust dev-dependencies, so the APK stays without libraries.
+- ⚠ The picker path as built (pick, the app's 3 s probe, then the remote) is not shown end to
+  end. The emulator results above (after a pick the WebView and `HttpURLConnection` reach the
+  device) predate the probe; in the round after it, TCP between the two emulator instances
+  failed even with the permission granted, so no successful probe after a pick was observed.
 - ⚠ Not yet on a real Android 17 tablet: the picker with the Pi's Avahi announcement, a pick
   surviving a reboot and a DHCP change, and the typed path.
