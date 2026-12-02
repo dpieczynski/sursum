@@ -422,6 +422,11 @@ away everywhere, and plain-text song entry (ADR 0017).
   (ADR 0003 amendment). Undo is the server's `UndoRemoveLogo`: it brings back the logo removed
   last, never over a newer one, and leaves the screen black; the clean-up of unused pictures keeps
   that picture while undo can bring it back (e2e: `remote_live.rs`, `screen.rs`)
+- [ ] Compressed web apps (2026-12-02): `sursum-server/build.rs` stores brotli and gzip copies of
+  the apps' text files, the server picks one by `Accept-Encoding` (with `Vary`, caching
+  unchanged). The remote goes from 1.69 MB to 593 kB with gzip (429 kB brotli), the screen from
+  645 kB to 211 kB (161 kB). WebKit and Chromium on a LAN address ask for gzip only. ⚠ Not yet
+  measured on a real tablet or the pilot Pi
 
 ## M7 — Offline system updates
 
