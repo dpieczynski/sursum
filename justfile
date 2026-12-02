@@ -26,6 +26,18 @@ desktop: build-web
 desktop-windows: build-web
     cargo build --release -p sursum-desktop --target x86_64-pc-windows-msvc
 
+# After `desktop-windows`, on Windows with the Windows SDK; unsigned (the Store signs it).
+# `just msix --release` refuses a build that is not exactly a `vX.Y.Z` tag.
+# The desktop program as an MSIX package for the Microsoft Store (ADR 0033): target/msix/sursum.msix.
+msix *flags:
+    pwsh -NoProfile -File scripts/msix.ps1 -Exe target/x86_64-pc-windows-msvc/release/sursum.exe \
+        -Version "$(scripts/msix-version.sh {{flags}} "$SURSUM_BUILD_ID")" -Out target/msix/sursum.msix
+
+# Commit the result; needs ImageMagick with librsvg.
+# Render the MSIX package's logos from the program's icon.
+msix-assets:
+    scripts/msix-assets.sh
+
 # The server's tests on Windows, where the desktop program runs it (after `desktop-windows`,
 # which builds the embedded apps). Catches what only Windows does, e.g. with directories.
 test-windows:
@@ -125,6 +137,7 @@ lint:
     cargo clippy -p sursum-slide -p sursum-client -p sursum-screen -p sursum-remote --target wasm32-unknown-unknown -- -D warnings
     cargo-zigbuild clippy -p sursum-desktop --target x86_64-pc-windows-gnu --all-targets -- -D warnings
     scripts/check-spdx.sh
+    scripts/msix-version-test.sh
     cargo deny check
 
 # Cross-compile the server for the Raspberry Pi (needs zig and cargo-zigbuild).

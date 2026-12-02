@@ -267,6 +267,11 @@ packages: [plan-sync.md](plan-sync.md).
   what travels; more changes win; review; deletions; dates), preparing sets at home, the
   Kościół setting; Ustawienia → Baza pieśni renamed Synchronizacja with "Zapisz plik" and
   "Wczytaj plik" (the plan's section 8); new remote screenshots
+- [x] Y1.9 Compacting the ancestors of versions (2026-12-02, ADR 0025 amendment): schema 104
+  keeps ancestor lists on heads only, so a document's rows grow linearly with its saves, not
+  with their square; rules, version ids and `.sursum` files unchanged (a head still lists every
+  version it replaces, which heads-only files need); property tests against the rules computed
+  in memory and a size test (`db/versions.rs`)
 
 ## M0 — Skeleton
 
@@ -454,7 +459,7 @@ songs at home ("Zapisz plik", then "Wczytaj plik" in the church) and later for t
 Work packages and the spike's findings: [plan-desktop-and-ipad.md](plan-desktop-and-ipad.md).
 
 - [x] Spike (branch `spike/desktop-shell`, 2026-11-18; merged into `main` as pull request #1 on 2026-11-19): crate `sursum-desktop`; Linux window on GTK 4 + WebKitGTK 6.0 built and run on Fedora 45 (the remote connects and stays connected); Windows window on `tao` + `wry` cross-compiles with `cargo zigbuild` (9.9 MB, GUI subsystem); clippy clean for both targets; `cargo deny` passes with one exception
-- [ ] ⚠ Windows Defender flags the downloaded CI artifact (the ZIP with the unsigned `sursum.exe`) as a virus and deletes it right after the download (2026-11-19). Blocks the guide's download step. To find out: the detection name in Defender's protection history; whether the release's bare `.exe` is flagged too. Ways out: report a false positive to Microsoft (file submission); signing through SignPath was declined (2026-11-22), so other signing would cost money (revisit with an ADR if reporting is not enough)
+- [ ] ⚠ Windows Defender flags the downloaded CI artifact (the ZIP with the unsigned `sursum.exe`) as a virus and deletes it right after the download (2026-11-19). Signing through SignPath was declined (2026-11-22). Way out (ADR 0033, 2026-12-02): the Microsoft Store, which signs MSIX packages itself and updates them. Built: a full-trust MSIX of the same build (`just msix`, manifest and logos in `crates/sursum-desktop/msix/`, version `vX.Y.Z` → `(X+1).Y.Z.0`), packed in the `desktop-windows` CI job with a non-blocking smoke test of the installed test-signed package, and from the tag in the release workflow (artifact `msix-store-<tag>`); the library moved to `%USERPROFILE%\Sursum` (AppData is deleted with the package); a Polish message box when WebView2 is missing; the Partner Center steps, the Polish listing, the GPL licence terms and the `runFullTrust` justification in [releasing.md](releasing.md#microsoft-store). Open, for the maintainer: the developer account, reserving the name and putting its identity into the manifest, a check of the package on a real Windows 10 and 11 PC (loopback from the packaged program is not settled by Microsoft's documentation), the first submission; then the guide's download step points to the Store. The plain `.exe` stays a release asset, unsigned
 - [ ] ⚠ First run on Windows (the program starts, 2026-11-19; the rest not yet reported): the window opens, "Zapisz plik" saves a file, "Wczytaj plik" opens the file picker, closing the window ends the process; WebView2 present on the parish PC's Windows 10
 - [ ] ⚠ Linux by hand: the "save as" dialog of the export, the file picker of the merge, a second start only raises the first window
 - [x] The window behaves like a program: the web view's data in `webview/` beside the database, `sursum.log` (previous run kept as `sursum.previous.log`), a Polish message page instead of a silent exit (server failed, another copy running), one copy at a time through `sursum.lock` (Linux also hands a second start to the first window over D-Bus), links outside the server open in the system browser; checked on Fedora 45 (first start, second start, lock held by another process)
@@ -485,5 +490,4 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
 M6 optional HTTPS (device CA) + PWA + wake lock · an x86_64 mini-PC image (`mkosi` +
 `systemd-sysupdate`) ·
 M8 liturgical calendar/readings (licensing!) · M9 video backgrounds (HEVC on Pi 5) · M10 multiple
-screens · M11 internet sync · compacting the ancestors of versions (ADR 0025: every set change
-adds one). **MIDI: dropped** (ADR 0002).
+screens · M11 internet sync. **MIDI: dropped** (ADR 0002).

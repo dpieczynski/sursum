@@ -160,7 +160,8 @@ system update is staged (`system-update/`, outside that rotation, ADR 0022); `qu
 startup with automatic restore of the last good backup.
 
 Songs are versioned documents (ADR 0025, `sursum-core::versions`, `db/songs.rs`): one
-`versions` table holds every saved version with its ancestors, and the heads decide what is
+`versions` table holds every saved version, the heads with all their ancestors (replaced
+versions drop theirs, so it grows linearly: ADR 0025 amendment), and the heads decide what is
 shown (a live version before a deletion, then more changes). Merging a `.sursum` file adds the
 versions this device did not know, so files can travel in any direction and be loaded any
 number of times without duplicating a song.

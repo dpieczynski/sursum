@@ -22,6 +22,26 @@ pub fn could_not_start(log: Option<&Path>) -> String {
     page("Nie udało się uruchomić Sursum", &format!("Spróbuj uruchomić program ponownie. {details}"))
 }
 
+/// Title of the message box shown when Windows has no WebView2 Runtime.
+#[cfg(windows)]
+pub const WEBVIEW2_MISSING_TITLE: &str = "Sursum potrzebuje WebView2";
+
+/// The message box's text; "Tak" opens [`WEBVIEW2_DOWNLOAD`]. The address is in the text too, so
+/// it can be copied (Ctrl+C copies a message box) and typed in on another computer.
+#[cfg(windows)]
+pub fn webview2_missing() -> String {
+    format!(
+        "Sursum wyświetla swoje okno za pomocą składnika Windows „Microsoft Edge WebView2 \
+         Runtime”, którego brakuje na tym komputerze (zdarza się to na starszym Windows 10).\n\n\
+         Można go bezpłatnie pobrać od Microsoftu:\n{WEBVIEW2_DOWNLOAD}\n\n\
+         Otworzyć tę stronę teraz? Po instalacji uruchom Sursum ponownie."
+    )
+}
+
+/// Microsoft's download page of the WebView2 Runtime for end users.
+#[cfg(windows)]
+pub const WEBVIEW2_DOWNLOAD: &str = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
+
 fn page(title: &str, text: &str) -> String {
     format!(
         "<!doctype html><html lang=\"pl\"><head><meta charset=\"utf-8\"><title>{title}</title></head>\
