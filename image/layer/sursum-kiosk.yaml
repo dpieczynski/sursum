@@ -10,8 +10,9 @@
 # X-Env-VarPrefix: sursum
 #
 # X-Env-Var-wpe_debs:
-# X-Env-Var-wpe_debs-Desc: Folder with the rebuilt packages (the wpewebkit-debs artifact of
-#  .github/workflows/wpewebkit.yml, fetched by `just wpe-debs`); `just image` passes it.
+# X-Env-Var-wpe_debs-Desc: Folder with the rebuilt packages (the release of
+#  .github/workflows/wpewebkit.yml pinned in image/wpewebkit.sha256, fetched and checked by
+#  `just wpe-debs`); `just image` passes it.
 # X-Env-Var-wpe_debs-Required: y
 # X-Env-Var-wpe_debs-Valid: string
 # X-Env-Var-wpe_debs-Set: y
