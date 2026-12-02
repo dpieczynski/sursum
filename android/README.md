@@ -39,6 +39,14 @@ ADR.
   which the app refuses. Then, and for any other device, the app connects as before (the PIN
   form for an unpaired tablet). The check is `PairingMove.java`; the format is in
   `docs/protocol.md`.
+- **Local network permission (Android 17).** The app targets API 37, so on Android 17 and later
+  it reaches nothing on the local network (WebView, DNS-SD, its own requests) without the
+  runtime permission `ACCESS_LOCAL_NETWORK`, which Android shows as "nearby devices". Until it
+  is allowed, the find screen says why in Polish and offers **Zezwól** instead of searching;
+  after the second refusal Android no longer asks, so the button becomes **Otwórz ustawienia**
+  (the app's settings page), and allowing it there starts the search as soon as the app is
+  back. Older Androids grant local network access with `INTERNET` and never see this screen.
+  The check is `LocalNetwork.java`.
 - **Find screen.** While no remote has loaded, a find screen (Polish) covers the WebView. When
   a load fails, it says so and tries the same address again every 5 s. It also connects to any
   device that discovery reports.
@@ -58,7 +66,7 @@ ADR.
 ## Build and install
 
 ```sh
-just android            # target/android/sursum-debug.apk (debug-signed), also runs Android lint
+just android            # target/android/sursum-debug.apk (debug-signed), Android lint, JVM tests
 just android-install    # adb install -r on a tablet connected over USB (or `adb connect`)
 ```
 
@@ -69,13 +77,20 @@ cache and the debug signing key are kept in `~/.cache/sursum-android`. Keep that
 tablet refuses to update the app over one signed with a different key, and uninstalling the
 app deletes its pairing. Building accepts the Android SDK licence (`sdkmanager --licenses`).
 
+The JVM unit tests (`android/src/test/`, plain JUnit 4, test-only: never in the APK) cover
+`DeviceAddress` and the pairing proof of `PairingMove`, pinned to the same values as the
+server's tests in `crates/sursum-server/src/identity.rs` (the RFC 4231 HMAC vectors and the
+ADR 0028 example), so a format change on either side fails a test. Their reports are in
+`target/android/build/reports/tests/`.
+
 Debug builds allow `chrome://inspect` from a PC over USB. That is how the remote's console can
 be read on the tablet.
 
-Versions: compileSdk 37, targetSdk 36, minSdk 24 (Android 7.0). Not targeting 37 yet:
-apps that target Android 17 need the `ACCESS_LOCAL_NETWORK` runtime permission to reach the
-device. Below 37, the `INTERNET` permission grants it implicitly
-([developer.android.com](https://developer.android.com/privacy-and-security/local-network-permission)).
+Versions: compileSdk 37, targetSdk 37, minSdk 24 (Android 7.0). Targeting Android 17 makes
+the local network a runtime permission
+([developer.android.com](https://developer.android.com/privacy-and-security/local-network-permission));
+below 37 `INTERNET` grants it implicitly. Google Play's page names API 36 (from 31 August 2026)
+as the current requirement; API 37 is expected from August 2027 (ADR 0029).
 
 ## Release key, Google Play and developer verification
 
@@ -230,6 +245,29 @@ step; only one `sursum` service may be announced at a time.
 The name-first path cannot be checked on a phone that does not resolve `.local` names; on a
 tablet that does (checklist item 2), item 10 covers it.
 
+## Checked in an emulator, Android 17 (2026-12-02)
+
+Android 17 (API 37) AOSP x86_64 tablet image, WebView 145, the app at targetSdk 37. The server
+was this checkout's release build, reached at 10.0.2.2:18080 (a 10.0.0.0/8 address, so local
+network rules apply). The `google_apis` image of API 37 (revision 8) did not boot: its
+system_server crashes on an unknown feature flag.
+
+| Check | Result |
+|---|---|
+| Permission after install | `ACCESS_LOCAL_NETWORK: granted=false`, a runtime permission |
+| First start | find screen with the Polish reason and **Zezwól**; no search, no address field |
+| Zezwól | the system asks "Allow sursum to find, connect to, and determine the relative position of nearby devices?" |
+| First refusal | the reason and **Zezwól** again |
+| Second refusal ("don't allow" for good) | the refusal text and **Otwórz ustawienia**, which opens the app's settings |
+| Allowed in the settings, then back | the find screen searches (DNS-SD started, address field shown) |
+| Allowed, the remote | loads over the local network; PIN set and the tablet paired; the server identity request (`HttpURLConnection`) answered |
+| Without the permission (a throwaway build without the check) | the WebView never reaches the server: "Łączę z…" stays, no request arrives |
+| A download through `DownloadManager` | **fails**, with and without the app holding the permission, and the same with targetSdk 36: the system's download process (`android.process.media`, targetSdk 37) holds only `INTERNET` and times out connecting to the local address |
+
+So on Android 17 library exports and backups cannot be downloaded through `DownloadManager`
+whatever the app targets; that needs a download inside the app (open in roadmap A1). Not
+checked: DNS-SD discovery (no multicast in the emulator), the pairing move, and a real tablet.
+
 ## Checklist for one parish tablet
 
 Install the image with the Avahi file (`just image`, or a system update built from this
@@ -282,10 +320,16 @@ Android and WebView versions (Settings → Apps → Android System WebView).
    on, does a tap on Dalej vibrate?
 12. **Files.** Ustawienia: download the library export and a backup. Do they land in Downloads
     with their names (`biblioteka.sursum`, `….sursum-backup`)? Upload a logo picture with the
-    file picker. Optionally pick a `.sursum-system` file and cancel at the confirmation.
+    file picker. Optionally pick a `.sursum-system` file and cancel at the confirmation. On
+    Android 17 and later the downloads are expected to fail (see the emulator check above).
 13. **Text size.** Set Android's font size to the largest. The remote must look the same as
     before (the app pins the WebView's text zoom to 100 %).
 14. **Overnight.** Leave the tablet on the charger with the remote open overnight. In the
     morning: is it still connected, and did the battery or charger behave?
+
+15. **Local network permission (Android 17 and later).** Install fresh: the find screen asks
+    for access (Zezwól), the system question follows, and after allowing it the device is
+    found. Refuse twice, then allow it through Otwórz ustawienia: the search starts when you
+    come back. Note the wording of the system's question in Polish.
 
 Report what failed and how, with the tablet model and the Android and WebView versions.

@@ -7,6 +7,7 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,6 +58,12 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     private View findView;
     private TextView status;
     private EditText addressField;
+    /** Asks for, or leads to the settings of, Android 17's local network permission. */
+    private TextView allow;
+    /** Whether the app may reach the local network ({@link LocalNetwork}); nothing runs before. */
+    private boolean networkAllowed;
+    /** After the second refusal the system no longer asks: {@link #allow} opens the settings. */
+    private boolean askingIsOver;
     private DeviceFinder finder;
     private WebView web;
     /** The device being loaded or shown, as "host[:port]"; null before the first try. */
@@ -85,6 +92,8 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         findView = findViewById(R.id.find);
         status = findViewById(R.id.status);
         addressField = findViewById(R.id.address);
+        allow = findViewById(R.id.allow);
+        allow.setOnClickListener(view -> allowLocalNetwork());
         root.setOnApplyWindowInsetsListener(this::keepAboveKeyboard);
         findViewById(R.id.connect).setOnClickListener(view -> connectTyped());
         addressField.setOnEditorActionListener((view, action, event) -> {
@@ -101,12 +110,79 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
+        networkAllowed = LocalNetwork.allowed(this);
+        if (networkAllowed) {
+            begin();
+        } else {
+            showLocalNetworkNeeded();
+        }
+    }
+
+    /** Opens the device the remote last loaded from, or waits for discovery. */
+    private void begin() {
         String remembered = memory.loaded();
         if (remembered != null) {
             addressField.setText(remembered);
             connect(remembered, null);
         } else {
             status.setText(R.string.searching);
+        }
+    }
+
+    /**
+     * The find screen without the search: why the app needs the local network, and a button
+     * that asks for it (or, once the system no longer asks, opens the app's settings).
+     */
+    private void showLocalNetworkNeeded() {
+        status.setText(askingIsOver ? R.string.local_network_refused : R.string.local_network_why);
+        allow.setText(askingIsOver ? R.string.open_settings : R.string.allow);
+        setSearchShown(false);
+    }
+
+    /** The find screen's search (progress, address, Połącz) or its permission button. */
+    private void setSearchShown(boolean shown) {
+        int search = shown ? View.VISIBLE : View.GONE;
+        findViewById(R.id.progress).setVisibility(search);
+        addressField.setVisibility(search);
+        findViewById(R.id.connect).setVisibility(search);
+        allow.setVisibility(shown ? View.GONE : View.VISIBLE);
+    }
+
+    private void allowLocalNetwork() {
+        if (!askingIsOver) {
+            LocalNetwork.ask(this);
+            return;
+        }
+        try {
+            startActivity(LocalNetwork.settings(this));
+        } catch (ActivityNotFoundException noSettings) {
+            // Nothing to open; the text says where the permission is.
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+            int[] results) {
+        if (requestCode != LocalNetwork.REQUEST) {
+            return;
+        }
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            localNetworkAllowed();
+        } else {
+            // No answer at all (the question was interrupted) is not a refusal.
+            askingIsOver = results.length > 0 && !LocalNetwork.mayAskAgain(this);
+            showLocalNetworkNeeded();
+        }
+    }
+
+    /** Allowed now, from the question or in the settings: the find screen starts searching. */
+    private void localNetworkAllowed() {
+        networkAllowed = true;
+        askingIsOver = false;
+        setSearchShown(true);
+        begin();
+        if (resumed) {
+            search();
         }
     }
 
@@ -264,9 +340,15 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         status.setText(message);
         findView.setVisibility(View.VISIBLE);
         if (resumed) {
-            finder.start();
-            main.postDelayed(retry, RETRY_MS);
+            search();
         }
+    }
+
+    /** Discovery, and in a while another try at the address that did not answer. */
+    private void search() {
+        finder.start();
+        main.removeCallbacks(retry);
+        main.postDelayed(retry, RETRY_MS);
     }
 
     private final class RemoteClient extends WebViewClient {
@@ -456,9 +538,10 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         resumed = true;
         web.onResume();
         enterImmersive();
-        if (findView.getVisibility() == View.VISIBLE) {
-            finder.start();
-            main.postDelayed(retry, RETRY_MS);
+        if (!networkAllowed && LocalNetwork.allowed(this)) {
+            localNetworkAllowed(); // allowed in the settings meanwhile
+        } else if (networkAllowed && findView.getVisibility() == View.VISIBLE) {
+            search();
         }
     }
 

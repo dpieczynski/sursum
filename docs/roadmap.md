@@ -431,8 +431,17 @@ checklist in `android/README.md` has passed.
 - [ ] The Play track for the parishes (internal or closed testing needs a Google account per
   tablet; production needs the 12-tester, 14-day closed test first), or the signed APK from a
   GitHub release until then
-- [ ] Before a Play update after the yearly target-level deadline: targetSdk 37 and the
-  `ACCESS_LOCAL_NETWORK` runtime permission ⚠ deadline to check in Play Console
+- [x] targetSdk 37 and the `ACCESS_LOCAL_NETWORK` runtime permission (ADR 0029 amendment,
+  2026-12-02): Polish reason on the find screen, Zezwól, then the app's settings after the
+  second refusal; checked in an Android 17 emulator (AOSP image, WebView 145). Play names API 36
+  (31 August 2026) so far; API 37 expected 31 August 2027 ⚠ to confirm once published, and
+  whether Play Console asks for a permission declaration. ⚠ Not yet on a real Android 17 tablet
+  (checklist item 15)
+- [x] JVM unit tests for `DeviceAddress` and `PairingMove`'s proof (plain JUnit 4, test-only),
+  pinned to the server's HMAC test values, run by `just android`
+- [ ] Downloads on Android 17: `DownloadManager` cannot reach the device there, whatever the
+  app targets (the system's download process lacks `ACCESS_LOCAL_NETWORK`; seen in the
+  emulator); library exports and backups need a download inside the app
 
 ## Later
 

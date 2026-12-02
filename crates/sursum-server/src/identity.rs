@@ -138,8 +138,9 @@ mod tests {
         assert_ne!(other, first, "every device gets its own");
     }
 
-    /// The launcher computes the same values in Java (`android/…/PairingMove.java`); this
-    /// example, also in `docs/protocol.md`, was computed independently (Python's `hmac`).
+    /// The launcher computes the same values in Java (`android/…/PairingMove.java`), and
+    /// `android/src/test/…/PairingMoveTest.java` pins them too; this example, also in
+    /// `docs/protocol.md`, was computed independently (Python's `hmac`).
     #[test]
     fn keys_and_proofs_are_pinned() {
         let token_hash = crate::auth::token_hash("tablet-token");

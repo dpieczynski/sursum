@@ -229,7 +229,8 @@ try host: cross-pi
 # JDK, the Android SDK and Gradle (android/build.Containerfile), so nothing Android is installed
 # here. Gradle's cache and the debug signing key live in ~/.cache/sursum-android, outside the
 # checkout, so `cargo clean` does not change the key (a tablet refuses an update signed with
-# another one). Writes target/android/sursum-debug.apk.
+# another one). Also runs Android lint and the JVM unit tests (android/src/test). Writes
+# target/android/sursum-debug.apk.
 android:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -239,7 +240,8 @@ android:
     podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/src" -v "$home:/home/builder" \
         -e HOME=/home/builder -e GRADLE_USER_HOME=/home/builder/gradle \
         -e ANDROID_USER_HOME=/home/builder/.android localhost/sursum-android-builder \
-        gradle --no-daemon --quiet --project-cache-dir /src/target/android/gradle assembleDebug lintDebug
+        gradle --no-daemon --quiet --project-cache-dir /src/target/android/gradle assembleDebug lintDebug \
+        testDebugUnitTest
     cp target/android/build/outputs/apk/debug/*-debug.apk target/android/sursum-debug.apk
     ls -lh target/android/sursum-debug.apk
 

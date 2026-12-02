@@ -4,6 +4,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 and later: a runtime permission without which the app reaches nothing on
+         the local network (LocalNetwork); older Androids ignore it. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- navigator.vibrate in the WebView needs it; a normal permission, never asked for. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

@@ -11,5 +11,9 @@
     <string name="connect">Połącz</string>
     <string name="same_network">Tablet i urządzenie muszą być w tej samej sieci.</string>
     <string name="downloading">Pobieranie: %1$s</string>
+    <string name="local_network_why">Aplikacja łączy się z urządzeniem sursum w tej sieci, więc Android zapyta o dostęp do urządzeń w pobliżu. Aplikacja nie łączy się z niczym innym i nie określa położenia urządzeń.</string>
+    <string name="local_network_refused">Bez dostępu do urządzeń w pobliżu aplikacja nie połączy się z urządzeniem sursum. Zezwól na niego w ustawieniach aplikacji, w uprawnieniach.</string>
+    <string name="allow">Zezwól</string>
+    <string name="open_settings">Otwórz ustawienia</string>
     <string name="no_file_picker">Brak aplikacji do wybierania plików.</string>
 </resources>
