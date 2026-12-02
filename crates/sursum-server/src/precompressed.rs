@@ -49,10 +49,14 @@ impl Encoding {
 
 /// The codings an `Accept-Encoding` value allows, in the order to try them: by the weight the
 /// client gave (`q`), brotli before gzip when the weights are equal. `q=0` refuses a coding, `*`
-/// stands for those not named, and an unreadable weight counts as a refusal. An empty value
-/// (or no header) allows none: the file goes out as it is.
+/// stands for those not named, and a weight that is not a number from 0 to 1 counts as a
+/// refusal (RFC 9110 §12.4.2). A coding the client weighs below `identity` (the file as it is;
+/// `*` when `identity` is not named) is left out, because the client prefers the file then;
+/// on equal weights compression wins. An empty value (or no header) allows none: the file goes
+/// out as it is. Several header lines are one list joined by commas (RFC 9110 §5.3).
 pub fn acceptable(accept_encoding: &str) -> Vec<Encoding> {
     let mut named: [Option<f32>; 2] = [None; 2];
+    let mut identity = None;
     let mut others = None;
     for item in accept_encoding.split(',') {
         let mut parts = item.split(';');
@@ -60,28 +64,36 @@ pub fn acceptable(accept_encoding: &str) -> Vec<Encoding> {
         let weight = parts
             .find_map(|parameter| {
                 let (name, value) = parameter.split_once('=')?;
-                name.trim().eq_ignore_ascii_case("q").then(|| value.trim().parse::<f32>().unwrap_or(0.0))
+                name.trim().eq_ignore_ascii_case("q").then(|| qvalue(value))
             })
             .unwrap_or(1.0);
         match coding.as_str() {
             "br" => named[0] = Some(weight),
             // RFC 9110 §8.4.1.3: "x-gzip" is the same coding.
             "gzip" | "x-gzip" => named[1] = Some(weight),
+            "identity" => identity = Some(weight),
             "*" => others = Some(weight),
             _ => {}
         }
     }
+    let as_it_is = identity.or(others);
     let mut weighted: Vec<(Encoding, f32)> = Encoding::PREFERENCE
         .into_iter()
         .zip(named)
         .filter_map(|(encoding, weight)| {
             let weight = weight.or(others)?;
-            (weight > 0.0).then_some((encoding, weight))
+            let preferred = weight > 0.0 && as_it_is.is_none_or(|as_it_is| weight >= as_it_is);
+            preferred.then_some((encoding, weight))
         })
         .collect();
     // Stable: equal weights keep the server's preference.
     weighted.sort_by(|a, b| b.1.total_cmp(&a.1));
     weighted.into_iter().map(|(encoding, _)| encoding).collect()
+}
+
+/// A weight as RFC 9110 §12.4.2 allows it (0 to 1); anything else is 0, a refusal.
+fn qvalue(value: &str) -> f32 {
+    value.trim().parse::<f32>().ok().filter(|weight| (0.0..=1.0).contains(weight)).unwrap_or(0.0)
 }
 
 /// What to send for one embedded file.
@@ -151,13 +163,34 @@ mod tests {
     fn the_wildcard_stands_for_codings_not_named() {
         assert_eq!(acceptable("*"), [Brotli, Gzip]);
         assert_eq!(acceptable("gzip;q=0, *"), [Brotli]);
-        assert_eq!(acceptable("br;q=0.2, *;q=0.5"), [Gzip, Brotli]);
+        // `*` also weighs the file as it is: brotli below it is left out.
+        assert_eq!(acceptable("br;q=0.2, *;q=0.5"), [Gzip]);
+    }
+
+    #[test]
+    fn weights_outside_zero_to_one_are_refusals() {
+        assert_eq!(acceptable("br;q=inf, gzip"), [Gzip]);
+        assert_eq!(acceptable("br;q=2.0, gzip;q=0.5"), [Gzip]);
+        assert_eq!(acceptable("br;q=-1, gzip"), [Gzip]);
+        assert_eq!(acceptable("br;q=NaN, gzip"), [Gzip]);
+        assert_eq!(acceptable("br;q=1.000, gzip;q=0.001"), [Brotli, Gzip]);
+    }
+
+    #[test]
+    fn a_client_preferring_the_file_as_it_is_gets_it() {
+        assert_eq!(acceptable("identity;q=1.0, gzip;q=0.5"), []);
+        assert_eq!(acceptable("identity;q=0.5, br;q=0.4, gzip;q=0.8"), [Gzip]);
+        // Equal weights: the server prefers compression.
+        assert_eq!(acceptable("identity, gzip"), [Gzip]);
+        // Refusing the file as it is leaves the codings as they were.
+        assert_eq!(acceptable("identity;q=0, br;q=0.1"), [Brotli]);
     }
 
     #[test]
     fn no_header_or_other_codings_send_the_file_as_it_is() {
         assert_eq!(acceptable(""), []);
         assert_eq!(acceptable("identity"), []);
+        assert_eq!(acceptable("identity, deflate"), []);
         assert_eq!(acceptable("deflate, zstd"), []);
         assert_eq!(acceptable(" , ;q=1"), []);
     }

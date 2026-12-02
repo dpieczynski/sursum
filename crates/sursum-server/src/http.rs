@@ -917,9 +917,14 @@ async fn serve<A: Embed>(app: &App, path: &str, request: &HeaderMap) -> Option<R
 /// Trunk produces are cached for a long time. A file that has copies says `Vary:
 /// Accept-Encoding`, so a cache never hands a brotli copy to a client that asked for gzip.
 fn embedded_response<C: Embed>(path: &str, file: EmbeddedFile, request: &HeaderMap) -> Option<Response> {
-    let accept_encoding =
-        request.get(header::ACCEPT_ENCODING).and_then(|value| value.to_str().ok()).unwrap_or_default();
-    let chosen = precompressed::choose::<C>(&file.metadata.sha256_hash(), file.data, accept_encoding);
+    // Several header lines are one comma-separated list (RFC 9110 §5.3).
+    let accept_encoding = request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(",");
+    let chosen = precompressed::choose::<C>(&file.metadata.sha256_hash(), file.data, &accept_encoding);
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let cache = if path == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" };
     let mut response = chosen.body.into_response();
@@ -1027,9 +1032,14 @@ mod tests {
 
     /// The answer for `path` to a request with this `Accept-Encoding` (none for `None`).
     async fn fetch(path: &str, accept_encoding: Option<&str>) -> (HeaderMap, Vec<u8>) {
+        fetch_with_lines(path, accept_encoding.as_slice()).await
+    }
+
+    /// The answer for `path` to a request with one `Accept-Encoding` line per item.
+    async fn fetch_with_lines(path: &str, accept_encoding: &[&str]) -> (HeaderMap, Vec<u8>) {
         let mut request = HeaderMap::new();
-        if let Some(value) = accept_encoding {
-            request.insert(header::ACCEPT_ENCODING, HeaderValue::from_str(value).unwrap());
+        for value in accept_encoding {
+            request.append(header::ACCEPT_ENCODING, HeaderValue::from_str(value).unwrap());
         }
         let file = TestWeb::get(path).unwrap();
         let response = embedded_response::<TestCopies>(path, file, &request).unwrap();
@@ -1077,6 +1087,17 @@ mod tests {
             assert_eq!(headers[header::VARY], "accept-encoding", "for {accept:?}");
             assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
         }
+    }
+
+    #[tokio::test]
+    async fn several_accept_encoding_lines_are_read_as_one_list() {
+        let (headers, _) = fetch_with_lines(SCRIPT, &["deflate", "gzip"]).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        let (headers, _) = fetch_with_lines(SCRIPT, &["*", "br;q=0"]).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip", "brotli was refused on the second line");
+        let (headers, body) = fetch_with_lines(SCRIPT, &["br;q=0", "gzip;q=0"]).await;
+        assert!(headers.get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(body, TestWeb::get(SCRIPT).unwrap().data.as_ref());
     }
 
     #[tokio::test]
