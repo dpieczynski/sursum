@@ -22,6 +22,7 @@ final class DeviceMemory {
     private static final String LOADED_SERVER = "address_server";
     private static final String PAIRED = "paired";
     private static final String PAIRED_SERVER = "paired_server";
+    private static final String ASKED_LOCAL_NETWORK = "asked_local_network";
 
     private final SharedPreferences prefs;
 
@@ -62,6 +63,19 @@ final class DeviceMemory {
     /** The pairing now lives at this address (after the app moved it there). */
     void setPaired(String address, String server) {
         prefs.edit().putString(PAIRED, address).putString(PAIRED_SERVER, server).apply();
+    }
+
+    /**
+     * Whether the app ever asked for the local network permission. Android says only whether it
+     * would still show its question ({@link LocalNetwork#mayAskAgain}), which is "no" both on a
+     * fresh install and after the final refusal; this tells the two apart across restarts.
+     */
+    boolean askedForLocalNetwork() {
+        return prefs.getBoolean(ASKED_LOCAL_NETWORK, false);
+    }
+
+    void noteAskedForLocalNetwork() {
+        prefs.edit().putBoolean(ASKED_LOCAL_NETWORK, true).apply();
     }
 
     /**

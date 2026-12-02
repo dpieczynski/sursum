@@ -39,6 +39,16 @@
         android:layout_marginVertical="16dp"
         android:indeterminate="true" />
 
+    <!-- Android 17 without the local network permission: the system's device picker
+         (DeviceFinder.pick). -->
+    <Button
+        android:id="@+id/pick"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="@string/pick"
+        android:visibility="gone" />
+
     <EditText
         android:id="@+id/address"
         android:layout_width="320dp"
@@ -60,14 +70,14 @@
         android:layout_marginTop="8dp"
         android:text="@string/connect" />
 
-    <!-- Shown instead of the progress, address and Połącz while Android 17's local network
-         permission is missing (LocalNetwork). -->
+    <!-- Android 17 without the local network permission (LocalNetwork): the settings, once
+         Android no longer asks for it. -->
     <Button
-        android:id="@+id/allow"
+        android:id="@+id/settings"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:text="@string/allow"
+        android:layout_marginTop="8dp"
+        android:text="@string/open_settings"
         android:visibility="gone" />
 
     <TextView

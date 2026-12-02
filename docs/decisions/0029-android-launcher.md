@@ -1,7 +1,7 @@
 # 0029 — A thin Android launcher for the remote, published on Google Play
 
-Status: Proposed (2026-11-29); amended 2026-12-02 (targetSdk 37 and the local network
-permission, below). To be accepted, together with ADR 0028, once the tablet checklist
+Status: Proposed (2026-11-29); amended 2026-12-02 (targetSdk 37, the device picker and the
+local network permission, below). To be accepted, together with ADR 0028, once the tablet checklist
 in `android/README.md` has passed on a real parish tablet (roadmap A1). Reverses, for Android
 only, the plan's rejection of "option E" (`docs/plan-2026-11.md` §11.2).
 
@@ -56,9 +56,8 @@ from Google Play's internal testing track (2026-11-27).
 - The launcher's own texts (find screen, errors) are Polish Android string resources in
   `android/src/main/res/values/strings.xml`, outside the remote's `Msg` enum (hard rule 6
   covers the remote).
-- Google Play brings obligations: its yearly target-level requirement (targetSdk 37 and the
-  local network permission, done by the amendment below), policy declarations and the privacy
-  policy must stay current.
+- Google Play brings obligations: its yearly target-level requirement, the declaration for the
+  local network permission (amendment below) and the privacy policy must stay current.
 - Open: which Play track the parishes use. Internal or closed testing needs a Google account on
   every tablet; production first needs the 12-tester, 14-day closed test that new personal
   accounts must run. Until then a parish tablet can take the same signed APK from a GitHub
@@ -66,57 +65,79 @@ from Google Play's internal testing track (2026-11-27).
 - A tablet with the debug build must uninstall it once (losing its pairing) before the release
   build goes on.
 
-## Amendment (2026-12-02): targetSdk 37 and the local network permission
+## Amendment (2026-12-02): targetSdk 37, the system's device picker, and the local network permission
 
 ### Context
 Android 17 (API 37) protects the local network for apps that target it: without the runtime
 permission `ACCESS_LOCAL_NETWORK` (group "nearby devices", dangerous) an app reaches nothing on
 the local network (RFC 1918 and link-local IPv4, local IPv6, multicast, `.local` names), and a
-TCP connection simply times out. The block sits deep in the network stack, so it covers every
-API; WebView traffic "will inherit permission state from the host app", and `NsdManager` is
-named as affected. Apps that target 36 or lower still get it implicitly with `INTERNET`
-(developer.android.com/privacy-and-security/local-network-permission and
-/about/versions/17/behavior-changes-17, read 2026-12-02). The launcher does nothing but
-local network traffic: the remote in the WebView, DNS-SD discovery, the identity and proof
-requests of ADR 0028 (`HttpURLConnection`), and downloads.
+TCP connection simply times out. The block sits in the network stack and covers every API;
+WebView traffic "will inherit permission state from the host app". Apps that target 36 or lower
+keep an implicit grant through `INTERNET` and must not declare or request the permission
+(developer.android.com/privacy-and-security/local-network-permission, read 2026-12-02).
 
-Google Play's target-level page (developer.android.com/google/play/requirements/target-sdk and
-Play Console Help 11926878, read 2026-12-02) names API 36 from 31 August 2026 (extension to
-1 November 2026) for new apps and updates. It does not name API 37 yet; following the yearly
-pattern, and per secondary reports of Google's announcement, API 37 is expected from
-**31 August 2027** (⚠ to confirm on that page once Google publishes it). No Play policy page
-found lists `ACCESS_LOCAL_NETWORK` as needing a Permissions Declaration Form (⚠ Play Console
-may still ask on the first upload that requests it).
+The same page and the `NsdManager` reference describe a narrower way: discovery with
+`DiscoveryRequest.FLAG_SHOW_PICKER` (API 37) shows a system picker and needs no permission.
+"Once the user selects a service, the app is granted permission to communicate with that
+specific device through `NsdServiceInfo.getHostAddresses()`… This grant persists across
+reboots"; `FLAG_USER_APPROVED_ONLY` finds the chosen devices again without the picker, also at a
+new address.
 
-Checked in an Android 17 emulator (AOSP x86_64, WebView 145, `android/README.md`): with the
-permission the WebView loads the remote, pairing works and the app's own requests go through;
-without it the WebView never reaches the server. `DownloadManager` downloads from the device
-fail on Android 17 **whatever the app targets** (also with targetSdk 36): the download is made
-by the system's download process (`android.process.media`, targetSdk 37), which holds only
-`INTERNET`, so the local network is blocked for it.
+Google Play: its target-level page (developer.android.com/google/play/requirements/target-sdk,
+Play Console Help 11926878, read 2026-12-02) names API 36 from 31 August 2026 and does not name
+API 37 yet; API 37 is expected from 31 August 2027 (⚠ to confirm once published). Play's Local
+Network Permission policy was announced on 29 October 2026 (Play Console Help announcement
+13412212) and is effective **25 August 2027** (policy preview, Play Console Help 16909972,
+section "Local Network Permission"): apps targeting API 37+ "may only request the
+`ACCESS_LOCAL_NETWORK` permission if it is necessary for their core functionality and if device
+pickers (like NsdManager) are not sufficient", and must submit a Play Console declaration that
+explains why the pickers are not sufficient. (The first version of this amendment said no such
+policy was found; that was wrong.)
+
+Checked in Android 17 emulators (AOSP x86_64, WebView 145; two instances on one emulated Wi-Fi
+network, one announcing `_sursum._tcp` and serving HTTP; `android/README.md`):
+- Without the permission and without a pick, the WebView never reaches the other host.
+- After choosing it in the picker, still without the permission, the WebView loads its pages,
+  the app's own requests (`HttpURLConnection`, ADR 0028) reach it, the next start loads it at
+  once, and `FLAG_USER_APPROVED_ONLY` finds it again by itself.
+- `DownloadManager` cannot reach the device on Android 17 in any case (picker grant, permission,
+  or targetSdk 36): the system's download process (`android.process.media`, targetSdk 37) holds
+  only `INTERNET`.
+- With the permission (asked when an address is typed), a typed address loads the remote.
 
 ### Decision
-- **targetSdk 37 now**, a year ahead of Play's expected deadline, so the permission flow is
-  tested on tablets before Play forces it. The lint exception `OldTargetApi` is gone.
-- The manifest declares `ACCESS_LOCAL_NETWORK`. On Android 17 and later the app asks before
-  doing anything (`LocalNetwork.java`): the find screen gives the reason in Polish (string
-  resources), mentioning that Android asks about "nearby devices" and that the app never
-  locates devices, with a **Zezwól** button for the system question. After a refusal it asks
-  again; once Android stops asking (the second refusal) the button opens the app's settings,
-  and the search starts as soon as the app is back with the permission. Revoking it later
-  kills the app, which then starts at this screen. Older Androids skip all of it.
-- No system picker (`DiscoveryRequest.FLAG_SHOW_PICKER`): it would avoid the permission for
-  discovery only, while the remote in the WebView, typed addresses and the pairing move need
-  the broad permission anyway, and it does not exist before Android 17.
+- **targetSdk 37, decided by the maintainer (2026-12-02):** the app targets the newest Android
+  because new tablets are assumed. There is no plan to go back to 36. minSdk stays 24.
+- **Picker first on Android 17 and later.** At the first start the system's picker opens by
+  itself; the find screen keeps a **Wybierz urządzenie** button for it. A chosen device is
+  reachable without `ACCESS_LOCAL_NETWORK`, and later starts find it again silently
+  (`FLAG_USER_APPROVED_ONLY`), so a new DHCP address is followed and ADR 0028's pairing move
+  works without the permission. Without the permission the app does not try the `.local` name
+  (it cannot resolve), only the device's IP.
+- **The permission only for typed addresses.** The manifest declares `ACCESS_LOCAL_NETWORK`;
+  the app asks for it only when the operator types an address (a network that blocks
+  multicast, so the picker finds nothing), with a Polish reason on the find screen. After the
+  final refusal the find screen offers the app's settings instead; the app remembers that it
+  asked (`DeviceMemory`), so after a restart it knows Android will not ask again. A grant made
+  while the question is open, or in the settings, is picked up when the app returns.
+- **Older Androids (below 17) are unchanged:** no picker, no question, discovery and typed
+  addresses as before.
 - The plain-Java parts are tested on the JVM (`android/src/test`, JUnit 4.13.2, test-only and
   never in the APK; `just android` runs them): `DeviceAddress`, and `PairingMove`'s proof
   pinned to the server's test values in `crates/sursum-server/src/identity.rs`.
 
 ### Consequences
-- Every Android 17 tablet needs one extra tap (and the system question) at first start; the
-  privacy policy names the permission.
+- As long as the manifest declares `ACCESS_LOCAL_NETWORK`, a Play upload needs the declaration
+  of Play's policy (from 25 August 2027, ⚠ possibly earlier in Play Console). The
+  justification: the device announces itself by DNS-SD, which the picker covers, but parish
+  networks that filter multicast (guest Wi-Fi, client isolation, routed segments) leave only a
+  typed address, which no picker can vouch for. If Play rejects that, dropping the typed path
+  on Android 17 (and the manifest entry) leaves the picker alone.
+- Android 17 tablets see the system's picker once instead of a permission question; the
+  privacy policy describes both.
 - Downloads (library export, backups) do not work on Android 17 until the launcher downloads
-  inside its own process; this is independent of the target and open in roadmap A1. Raising
-  the target neither causes nor fixes it.
+  inside its own process (open in roadmap A1).
 - JUnit 4 (EPL-1.0) is the first Java dependency; it is only on the test classpath, like the
   Rust dev-dependencies, so the APK stays without libraries.
+- ⚠ Not yet on a real Android 17 tablet: the picker with the Pi's Avahi announcement, a pick
+  surviving a reboot and a DHCP change, and the typed path.
