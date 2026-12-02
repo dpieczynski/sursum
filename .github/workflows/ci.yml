@@ -91,7 +91,8 @@ jobs:
             target/aarch64-unknown-linux-gnu/release/sursum-screen
 
   # The desktop program for Windows (ADR 0020): MSVC links the WebView2 loader statically, so
-  # people get one file. Built here, not cross-compiled, because only MSVC does that.
+  # people get one file. Built here, not cross-compiled, because only MSVC does that. Then the
+  # same program as the Microsoft Store's MSIX package (ADR 0033).
   desktop-windows:
     name: Desktop program (Windows)
     runs-on: windows-2025
@@ -122,7 +123,7 @@ jobs:
         run: |
           $env:RUST_LOG = 'info,sursum_server::ws=debug'
           $program = Start-Process -FilePath target\x86_64-pc-windows-msvc\release\sursum.exe -PassThru
-          $log = Join-Path $env:LOCALAPPDATA 'sursum\sursum.log'
+          $log = Join-Path $env:USERPROFILE 'Sursum\sursum.log'
           $connected = $false
           for ($i = 0; $i -lt 60 -and -not $connected; $i++) {
             Start-Sleep -Seconds 1
@@ -131,7 +132,16 @@ jobs:
           Stop-Process -Id $program.Id -ErrorAction SilentlyContinue
           if (Test-Path $log) { Get-Content $log }
           if (-not $connected) { throw 'the remote did not connect' }
+      # The Store's package (ADR 0033), unsigned: makeappx checks the manifest and its files.
+      - run: just msix
+      - name: Smoke test of the package (installed test-signed; loopback, the library folder)
+        # Non-blocking like the one above, and for the same reason.
+        continue-on-error: true
+        shell: powershell
+        run: scripts\msix-smoke.ps1 -Package target\msix\sursum.msix
       - uses: actions/upload-artifact@v7
         with:
           name: sursum-windows-${{ github.sha }}
-          path: target/x86_64-pc-windows-msvc/release/sursum.exe
+          path: |
+            target/x86_64-pc-windows-msvc/release/sursum.exe
+            target/msix/sursum.msix

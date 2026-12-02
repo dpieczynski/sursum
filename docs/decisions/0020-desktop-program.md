@@ -4,6 +4,9 @@ Status: Accepted (2026-11-18). Points marked ⚠ wait for the first run on Windo
 (2026-11-19) settles two open points: no projector mode on a parish PC and no macOS build; it
 also drops the iPad note of the amendment below, and the repository is public since 2026-11-19
 (ADR 0011 amendment). The device's kiosk is WPE WebKit, not Blink, since ADR 0027 (2026-11-25).
+ADR 0033 (2026-12-02) amends the amendment "one file, unsigned": the Windows program goes to the
+Microsoft Store as an MSIX package, which the Store signs, and its library moves to
+`%USERPROFILE%\Sursum` (the plain `.exe` stays, unsigned).
 
 ## Context
 The device in the church is offline, so nobody can add or correct songs from home. The pieces
@@ -80,7 +83,8 @@ server is small: about 100 lines per platform pair, no new logic.
   loader comes from Microsoft's WebView2 SDK under the BSD 3-Clause license (checked in the SDK
   package); its text is on `/licenses`. The GNU cross build stays for `just lint`.
 - **Not code-signed** for now: the operator guide shows how to get past the SmartScreen warning.
-  Signing can come later without changing anything else.
+  Signing can come later without changing anything else. (Amended by ADR 0033: the Store signs
+  the MSIX package; the plain `.exe` stays unsigned.)
 - **Access**: the program runs the server in a named *local owner* mode (`AccessMode::LocalOwner`)
   that the server refuses on anything but a loopback address. Other users of the same computer can
   reach the port; that is accepted (they could read the data folder anyway). Web pages in the

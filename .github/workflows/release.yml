@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A release for a version tag (`v0.2.0`), attached to a GitHub release: the device's card image and
 # its signed system update (ADR 0013, ADR 0022), built natively on an arm64 runner, and the
-# desktop program for Windows (ADR 0020).
+# desktop program for Windows (ADR 0020), and its Microsoft Store package (ADR 0033).
 #
 # The signing secret is `SURSUM_BUNDLE_SIGNING_KEY` in the `release` environment, which only
 # `main` and `v*` tags may use; it is written to a file readable by the runner user only. The
@@ -25,7 +25,8 @@ env:
 
 jobs:
   # MSVC links the WebView2 loader into the program, so it is one file; only a Windows runner
-  # builds that. Unsigned: SmartScreen warns once, the operator guide explains it.
+  # builds that. The plain .exe is unsigned (SmartScreen warns, Defender may delete it); the
+  # MSIX package of the same build goes to the Microsoft Store, which signs it (ADR 0033).
   desktop-windows:
     name: Desktop program for Windows
     runs-on: windows-2025
@@ -38,10 +39,20 @@ jobs:
         with:
           tool: just@1.59.0,trunk@0.22.1,wasm-bindgen-cli@0.2.130
       - run: just desktop-windows
+      # The same program as the Microsoft Store's package (ADR 0033), built from the tag exactly.
+      - run: just msix --release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-windows
           path: target/x86_64-pc-windows-msvc/release/sursum.exe
+      # Not a release asset: an unsigned MSIX installs nowhere but in the Store, which signs it.
+      # The maintainer downloads it from this run and uploads it in Partner Center
+      # (docs/releasing.md, "Microsoft Store").
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msix-store-${{ github.ref_name }}
+          path: target/msix/sursum.msix
+          retention-days: 90
 
   release:
     name: Device image and update, publish
@@ -100,7 +111,7 @@ jobs:
           zstd -dc "${deploy[0]}/manifest.zst" > "target/sursum-$version.packages.txt"
           cp "${deploy[0]}"/filesystem-*.sbom.zst "target/sursum-$version.spdx.json.zst"
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            --notes "Built by GitHub Actions from this tag. The Windows program is not code-signed: https://github.com/dpieczynski/sursum#signing-and-privacy. The device image and the system update contain free software packages listed in sursum-$version.packages.txt; their sources are available as described in https://github.com/dpieczynski/sursum/blob/main/docs/sources.md (written offer included)." \
+            --notes "Built by GitHub Actions from this tag. The Windows program attached here is not code-signed; the signed one comes from the Microsoft Store once it is published there: https://github.com/dpieczynski/sursum#signing-and-privacy. The device image and the system update contain free software packages listed in sursum-$version.packages.txt; their sources are available as described in https://github.com/dpieczynski/sursum/blob/main/docs/sources.md (written offer included)." \
             "target/sursum-$version.img.zst" \
             "target/sursum-system-$version.sursum-system" \
             "target/sursum-$version.packages.txt" \

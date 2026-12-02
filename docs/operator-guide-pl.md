@@ -162,7 +162,9 @@ Chcesz w domu poprawiać pieśni albo zestawy, które są już w kościele? Najp
 na pilocie w kościele i **Wczytaj plik** w programie w domu; wtedy masz w domu to samo co w
 kościele.
 
-Pieśni w domu leżą w folderze `%LOCALAPPDATA%\sursum` (na Linuksie `~/.local/share/sursum`).
+Pieśni w domu leżą w folderze `Sursum` w folderze użytkownika (`%USERPROFILE%\Sursum`, np.
+`C:\Users\Jan\Sursum`; na Linuksie `~/.local/share/sursum`) i zostają tam także po
+odinstalowaniu programu.
 Program może być uruchomiony tylko raz; jeśli drugie okno mówi „Sursum jest już uruchomiony”,
 poszukaj pierwszego okna na pasku zadań. Gdy coś nie działa, przyda się plik `sursum.log` z
 tego folderu.

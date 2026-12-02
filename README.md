@@ -70,10 +70,12 @@ sources are: [docs/sources.md](docs/sources.md).
 
 ## Signing and privacy
 
-The Windows program (`sursum.exe`) is not code-signed: the application to the SignPath
-Foundation's programme for open-source projects was declined (2026-11-22). Windows warns once
-before running it; the operator guide shows how to get past the warning. Every release is built
-by this repository's GitHub Actions workflows from the tagged source code.
+The Windows program (`sursum.exe`) attached to releases is not code-signed: the application to
+the SignPath Foundation's programme for open-source projects was declined (2026-11-22). Windows
+warns before running it, and Defender may delete the download. The same program will come from
+the Microsoft Store as an MSIX package, which the Store signs (ADR 0033; not published yet).
+Every release is built by this repository's GitHub Actions workflows from the tagged source
+code.
 
 The Raspberry Pi image and its system updates are signed with the project's own update key
 (Ed25519, [docs/releasing.md](docs/releasing.md)); a device installs only updates signed with it.
