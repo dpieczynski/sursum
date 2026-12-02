@@ -137,9 +137,9 @@ carries it as `label`.
 the remote words them in Polish. There is no `Notice` message and no server or client time in
 the handshake. How text looks (font, colour) is not on the wire: it is one fixed style in
 `sursum-slide` (`theme.rs`). How big it is, is: the server measures each deck with the bundled
-font and sends `fit` with every `LiveSlide` (and with the editor's `DraftPreview`), for the
-screen's content rectangle; previews draw the same stage scaled and use it unchanged. Renderers
-never measure text (ADR 0031). The line height (`LINE_HEIGHT_PERMILLE`) is a shared constant in
+font and sends `fit` with every `LiveSlide` (and with the editor's `DraftPreview`, which also
+carries the `layout` it was fitted for), for the screen's content rectangle; previews draw the
+same stage scaled and use it unchanged. Renderers never measure text (ADR 0031). The line height (`LINE_HEIGHT_PERMILLE`) is a shared constant in
 `sursum-protocol`.
 
 **Changing the snapshot types** (removing a field, or adding one without `#[serde(default)]`)

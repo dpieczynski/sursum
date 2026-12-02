@@ -49,9 +49,10 @@ struct Face {
 }
 
 impl Typeface {
-    /// Reads the faces from sfnt (TrueType/OpenType) bytes, in the order a browser tries them
-    /// for a character: with several `@font-face` rules of one family, the rule written last is
-    /// tried first.
+    /// Reads the faces from sfnt (TrueType/OpenType) bytes. A character is measured with the
+    /// first face whose character map has it, so where two files' maps overlap, list first the
+    /// face a browser takes those characters from (the one whose `@font-face` `unicode-range`
+    /// covers them).
     ///
     /// # Errors
     /// [`TypefaceError`] when a file is not a font or no file is given.
@@ -156,8 +157,9 @@ pub fn fit_font_size(min: u32, max: u32, mut fits: impl FnMut(u32) -> bool) -> O
 /// the compiler's line limit makes that rare).
 pub fn fit_deck(deck: &Deck, content: Rect, typeface: &Typeface) -> TextFit {
     let slides: Vec<&[String]> = deck.slides.iter().map(|slide| text_lines(&slide.body)).collect();
-    let widest_em =
-        slides.iter().flat_map(|lines| lines.iter()).map(|line| typeface.width_em(line)).fold(0.0, f64::max);
+    // Each different line is measured once: a refrain repeats, and so may an announcement.
+    let distinct: HashSet<&str> = slides.iter().flat_map(|lines| lines.iter()).map(String::as_str).collect();
+    let widest_em = distinct.into_iter().map(|line| typeface.width_em(line)).fold(0.0, f64::max);
     let most_rows = slides.iter().map(|lines| lines.len()).max().unwrap_or(0);
     let width = usable_width(content);
     let fits = |font_px: u32| {
@@ -170,7 +172,7 @@ pub fn fit_deck(deck: &Deck, content: Rect, typeface: &Typeface) -> TextFit {
         .iter()
         .map(|lines| lines.iter().flat_map(|line| wrap(line, MIN_FONT_PX, width, typeface)).collect())
         .collect();
-    let changed = rows.iter().zip(&slides).any(|(rows, lines)| rows.len() != lines.len());
+    let changed = rows.iter().zip(&slides).any(|(rows, lines)| rows.as_slice() != *lines);
     TextFit { font_px: MIN_FONT_PX, wrapped: changed.then_some(rows) }
 }
 
@@ -226,6 +228,11 @@ fn wrap(line: &str, font_px: u32, width: u32, typeface: &Typeface) -> Vec<String
     if !row.is_empty() {
         rows.push(row);
     }
+    // A line of spaces only loses them all at the breaks; one space keeps its place on the slide
+    // (an empty row would be drawn with no height).
+    if rows.is_empty() {
+        rows.push(" ".to_owned());
+    }
     rows
 }
 
@@ -236,12 +243,12 @@ mod tests {
     use super::*;
     use sursum_protocol::{DeckId, ItemId, Slide, SlideKey, SlidePart};
 
-    /// Lato Bold as the browsers get it: the latin-ext subset is declared last, so tried first.
+    /// Lato Bold as the server reads it (`sursum_server::typeface`): the latin file first.
     static LATO: LazyLock<Typeface> = LazyLock::new(|| {
         let file = |bytes: &[u8]| wuff::decompress_woff2(bytes).expect("a valid WOFF2 file");
         Typeface::new([
-            file(include_bytes!("../../../assets/fonts/lato-latin-ext-700-normal.woff2")),
             file(include_bytes!("../../../assets/fonts/lato-latin-700-normal.woff2")),
+            file(include_bytes!("../../../assets/fonts/lato-latin-ext-700-normal.woff2")),
         ])
         .expect("the bundled fonts")
     });
@@ -380,6 +387,39 @@ mod tests {
         assert!(rows.len() > 1, "{rows:?}");
         assert_eq!(rows.concat(), "Konstantynopolitańczykowianeczka");
         assert!(rows.iter().all(|row| LATO.width_em(row) * f64::from(MIN_FONT_PX) <= 300.0), "{rows:?}");
+    }
+
+    #[test]
+    fn a_padded_line_broken_into_as_many_rows_is_still_sent() {
+        // The padding goes at the break, the row count stays one: the rows must still be sent,
+        // or the browser would draw the padded line and cut it off.
+        let narrow = Rect::new(0, 0, 600, 1080);
+        let padded = format!("{}Ogłoszenia", " ".repeat(150));
+        let fit = fit_deck(&deck(&[&[padded.as_str()]]), narrow, &LATO);
+        assert_eq!(fit, TextFit { font_px: MIN_FONT_PX, wrapped: Some(vec![vec!["Ogłoszenia".to_owned()]]) });
+    }
+
+    #[test]
+    fn a_line_of_spaces_too_wide_stays_one_row() {
+        let spaces = " ".repeat(400);
+        assert_eq!(wrap(&spaces, MIN_FONT_PX, 600, &LATO), [" "]);
+        // Next to a long line broken into two rows, the slide keeps three rows, not two.
+        let long = LONG[0];
+        let fit = fit_deck(&deck(&[&[spaces.as_str(), long]]), Rect::new(0, 0, 900, 1080), &LATO);
+        let rows = &fit.wrapped.expect("rows")[0];
+        assert_eq!(rows[0], " ");
+        assert_eq!(rows[1..].join(" "), long);
+    }
+
+    #[test]
+    fn characters_both_subsets_have_come_from_the_latin_file_as_in_a_browser() {
+        // The files' character maps overlap only where `slide.css` gives the characters to the
+        // latin file (its `unicode-range` starts U+0000-00FF; the latin-ext one does not cover
+        // them), so taking them from the latin file, listed first, is what a browser does.
+        let both: Vec<u32> = LATO.faces[0].coverage.intersection(&LATO.faces[1].coverage).copied().collect();
+        assert!(both.iter().all(|character| *character <= 0xFF), "{both:X?}");
+        assert_eq!(LATO.face_for(' '), Some(0));
+        assert_eq!(LATO.face_for('ł'), Some(1));
     }
 
     #[test]

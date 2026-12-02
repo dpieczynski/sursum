@@ -291,8 +291,7 @@ const MEASURE_LINES: &str = "
     const stage = document.querySelector('.sursum-screen .sursum-stage').getBoundingClientRect();
     const scale = stage.width / 1920;
     const lefts = [...document.querySelectorAll('.sursum-line')]
-        .filter(line => line.closest('.sursum-measure') === null
-            && getComputedStyle(line.closest('.sursum-layer')).opacity === '1')
+        .filter(line => getComputedStyle(line.closest('.sursum-layer')).opacity === '1')
         .map(line => {
             const range = document.createRange();
             range.selectNodeContents(line);

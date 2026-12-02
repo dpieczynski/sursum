@@ -615,6 +615,7 @@ fn editor() {
     let preview = DraftPreview {
         deck: sample_deck(),
         fit: sample_fit(),
+        layout: ScreenLayout { content: Rect::new(48, 48, 1824, 984), masks: Vec::new() },
         warnings: vec![
             warning(Some(1), MarkupWarningCode::LinesBeforeFirstSection, ""),
             warning(Some(7), MarkupWarningCode::DuplicateSection, "V1"),

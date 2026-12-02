@@ -9,7 +9,9 @@ use sursum_formats::opensong::{
     Warning, WarningKind, editor_markup, lyrics_markup, markup_for_editor, parse_lyrics, parse_presentation,
     presentation_markup,
 };
-use sursum_protocol::{DraftPreview, ItemId, MarkupWarning, MarkupWarningCode, Rect, SongDraft, SongId};
+use sursum_protocol::{
+    DraftPreview, ItemId, MarkupWarning, MarkupWarningCode, ScreenLayout, SongDraft, SongId,
+};
 
 /// Songbook name used for numbers entered in the editor when the song had none before.
 const DEFAULT_SONGBOOK: &str = "Śpiewnik parafialny";
@@ -83,12 +85,12 @@ fn markup_warning(warning: &Warning) -> MarkupWarning {
     MarkupWarning { line: warning.line.and_then(|line| u32::try_from(line).ok()), code, detail }
 }
 
-/// The slides a draft produces, with their text fitted to `content` (the screen's text area).
-pub fn preview(draft: &SongDraft, content: Rect, typeface: &Typeface) -> DraftPreview {
+/// The slides a draft produces, with their text fitted to the screen's `layout`.
+pub fn preview(draft: &SongDraft, layout: &ScreenLayout, typeface: &Typeface) -> DraftPreview {
     let (song, warnings) = song_from_draft(draft, SongId::from("preview"), None);
     let deck = compile_song(&song, &ItemId::from("preview"), None, SlideRules::default());
-    let fit = fit_deck(&deck, content, typeface);
-    DraftPreview { deck, fit, warnings }
+    let fit = fit_deck(&deck, layout.content, typeface);
+    DraftPreview { deck, fit, layout: layout.clone(), warnings }
 }
 
 /// Why a draft cannot be saved, if it cannot.
@@ -119,7 +121,9 @@ mod tests {
     /// The editor's preview as the server makes it for a screen with the default margins.
     fn preview(draft: &SongDraft) -> DraftPreview {
         let typeface = crate::typeface::load().expect("the bundled font");
-        super::preview(draft, Rect::new(48, 48, 1824, 984), &typeface)
+        let layout =
+            ScreenLayout { content: sursum_protocol::Rect::new(48, 48, 1824, 984), masks: Vec::new() };
+        super::preview(draft, &layout, &typeface)
     }
 
     #[test]

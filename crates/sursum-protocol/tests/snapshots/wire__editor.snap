@@ -96,6 +96,15 @@ expression: "(draft, preview, outcomes)"
       "font_px": 84,
       "wrapped": null
     },
+    "layout": {
+      "content": {
+        "x": 48,
+        "y": 48,
+        "width": 1824,
+        "height": 984
+      },
+      "masks": []
+    },
     "warnings": [
       {
         "line": 1,

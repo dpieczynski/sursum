@@ -5,6 +5,7 @@
 //! them one at a time, saves the program position and publishes whole snapshots through
 //! `watch` channels. A slow client simply skips intermediate snapshots.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -17,9 +18,9 @@ use sursum_core::search::SearchIndex;
 use sursum_core::slides::SlideRules;
 use sursum_core::versions::VersionId;
 use sursum_protocol::{
-    ClientId, CmdOutcome, Command, Deck, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide, Overlay,
-    Rect, RemoteState, Rev, SaveOutcome, ScreenLayout, ScreenProfile, ScreenState, SetId, SetItemView,
-    SetView, SongDraft, SongId, SongSummary,
+    ClientId, CmdOutcome, Command, Deck, DeckId, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide,
+    Overlay, Rect, RemoteState, Rev, SaveOutcome, ScreenLayout, ScreenProfile, ScreenState, SetId,
+    SetItemView, SetView, SongDraft, SongId, SongSummary, TextFit,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -511,6 +512,9 @@ struct AppState {
     rules: SlideRules,
     /// The slide font, for choosing font sizes (ADR 0031).
     typeface: Typeface,
+    /// Fits already chosen, by deck and content rectangle: every snapshot carries the live and
+    /// the next deck's fit, and a long deck is measured once instead of at every snapshot.
+    fits: RefCell<HashMap<(DeckId, Rect), TextFit>>,
     boot_id: Option<String>,
     database: Database,
 }
@@ -573,6 +577,7 @@ impl AppState {
             transition_ms: config.transition_ms,
             rules: SlideRules::default(),
             typeface: crate::typeface::load().context("reading the bundled slide font")?,
+            fits: RefCell::new(HashMap::new()),
             boot_id: platform.boot_id(),
             database,
         };
@@ -1113,7 +1118,7 @@ impl AppState {
     }
 
     fn preview(&self, draft: &SongDraft) -> sursum_protocol::DraftPreview {
-        editor::preview(draft, self.layout.content, &self.typeface)
+        editor::preview(draft, &self.layout, &self.typeface)
     }
 
     /// Saves a draft as a new version built on the one the editor loaded (ADR 0025); refused if
@@ -1368,8 +1373,25 @@ impl AppState {
             deck: live.deck.clone(),
             slide_index: live.slide_index as u32,
             gap: live.gap,
-            fit: fit_deck(&live.deck, self.layout.content, &self.typeface),
+            fit: self.fit(&live.deck),
         }
+    }
+
+    /// The fit of `deck` in the current content rectangle, from the cache when it was chosen
+    /// before. A deck id is a hash of everything drawn, so an edited song is a new entry; the
+    /// cache is emptied when it grows past a service's worth of decks.
+    fn fit(&self, deck: &Deck) -> TextFit {
+        let key = (deck.deck_id.clone(), self.layout.content);
+        if let Some(fit) = self.fits.borrow().get(&key) {
+            return fit.clone();
+        }
+        let fit = fit_deck(deck, self.layout.content, &self.typeface);
+        let mut fits = self.fits.borrow_mut();
+        if fits.len() >= FIT_CACHE_DECKS {
+            fits.clear();
+        }
+        fits.insert(key, fit.clone());
+        fit
     }
 }
 
@@ -1469,6 +1491,9 @@ fn new_set_id() -> SetId {
 fn new_item_id() -> ItemId {
     ItemId(format!("item-{}", uuid::Uuid::new_v4()))
 }
+
+/// How many fitted decks the state keeps (`AppState::fit`): more than a service shows.
+const FIT_CACHE_DECKS: usize = 64;
 
 /// The settings key holding the active set.
 const ACTIVE_SET_KEY: &str = "active_set";
@@ -1714,5 +1739,6 @@ mod tests {
             SongDraft { title: "Próba".into(), lyrics: "[V1]\n Krótko".into(), ..SongDraft::default() };
         let preview = state.preview(&draft);
         assert_eq!(preview.fit, fit_deck(&preview.deck, state.layout.content, &state.typeface));
+        assert_eq!(preview.layout, state.layout, "the layout it was fitted for");
     }
 }

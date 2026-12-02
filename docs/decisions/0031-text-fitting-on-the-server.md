@@ -32,8 +32,10 @@ renderer only draws.
 - Metrics come from the very files the browsers draw with: the bundled Lato Bold WOFF2 subsets
   (`assets/fonts/`), unpacked at startup with `wuff` (pure Rust, MIT) and shaped with `harfrust`
   (HarfBuzz's own Rust port, MIT; kerning and ligatures as in the browsers, which shape with
-  HarfBuzz too). Each character is measured with the subset a browser takes it from (the
-  `@font-face` written last is tried first), without kerning across subsets, as in a browser; a
+  HarfBuzz too). Each character is measured with the subset a browser takes it from (its
+  `@font-face` `unicode-range`; the two files' character maps overlap only in the space, the
+  no-break space, NUL and CR, which the latin file's range covers, so the server tries the latin
+  file first), without kerning across subsets, as in a browser; a
   character neither subset has counts one em. Considered and not taken: `rustybuzz` (harfrust
   replaced it upstream), `cosmic-text` and `swash` (a whole layout engine where only advances are
   needed), `allsorts` (larger, and its shaping is not HarfBuzz's), converting the fonts to TTF
@@ -45,7 +47,9 @@ renderer only draws.
   one pixel of font size.
 - The protocol carries the result (`TextFit { font_px, wrapped }`) in every `LiveSlide` (the
   program and "next") and in the editor's `DraftPreview`, fitted to the screen's content
-  rectangle; previews draw the same 1920×1080 stage scaled, so they use it unchanged. A
+  rectangle. `DraftPreview` also carries the `ScreenLayout` it was fitted for: the editor draws its
+  preview in that layout and asks again when the screen is recalibrated, so a preview never shows
+  one rectangle's size in another; previews draw the same 1920×1080 stage scaled, so they use it unchanged. A
   recalibration refits the frozen live deck (its content does not change, ADR 0005).
   `ScreenState.upcoming` and `Deck.fit_group` existed only for browser fitting and are removed;
   `PROTOCOL_VERSION` is 3.
@@ -64,8 +68,11 @@ renderer only draws.
 ## Consequences
 - Every renderer draws the same size by construction; a preview hidden by the layout, an editor
   preview unmounted mid-way or a screen that just loaded can no longer get a wrong size.
-- The server measures about 0.3 ms per 60-line deck (x86, release build) and does it for the live
-  and the next deck at each snapshot, with no cache; on the Pi 5 this stays a few milliseconds.
+- The server measures about 0.3 ms per 60-line deck (x86, release build), each different line
+  once. The state actor keeps the fits it chose by deck and content rectangle (up to 64 decks), so
+  the live and the next deck are measured once and not at every snapshot: a 2,000-line
+  announcement on screen otherwise slowed every snapshot enough to fail a protocol test in a debug
+  build.
 - The server must keep using exactly the font the pages load: changing `assets/fonts/` or the
   `@font-face` rules in `slide.css` changes both, and the end-to-end test catches a mismatch.
 - Not verified on the device: WPE on the DRM platform of the Pi 5 (the tests run its headless

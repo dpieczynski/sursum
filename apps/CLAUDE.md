@@ -36,5 +36,6 @@ is our own axum app, not a Leptos SSR server). No Node, npm or TypeScript. Appli
 - Test hooks for WebDriver are `data-*` attributes (`data-deck-id`, `data-slide-key`,
   `data-transitions`), not globals.
 - Keep `wasm-bindgen` (Cargo.lock) and `wasm-bindgen-cli` (`.github/workflows/`) at the same version.
-- The text style (font, colour, size range) is `sursum-slide/src/theme.rs`, not protocol data.
+- The text style (font, colour) is `sursum-slide/src/theme.rs`, not protocol data; the font size
+  comes from the server (ADR 0031).
 - SPDX header in every file (`<!-- … -->` in `.html`, `/* … */` in `.css`).

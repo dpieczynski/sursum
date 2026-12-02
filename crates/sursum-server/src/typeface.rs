@@ -4,9 +4,10 @@
 
 use sursum_core::fit::{Typeface, TypefaceError};
 
-/// Lato Bold's latin subset (`assets/fonts/`, declared first in `sursum-slide`'s `slide.css`).
+/// Lato Bold's latin subset (`assets/fonts/`, `unicode-range` U+0000-00FF and a few more in
+/// `sursum-slide`'s `slide.css`).
 const LATIN: &[u8] = include_bytes!("../../../assets/fonts/lato-latin-700-normal.woff2");
-/// Lato Bold's latin-ext subset with the Polish letters (declared second, so tried first).
+/// Lato Bold's latin-ext subset with the Polish letters.
 const LATIN_EXT: &[u8] = include_bytes!("../../../assets/fonts/lato-latin-ext-700-normal.woff2");
 
 /// Why the bundled font could not be read.
@@ -23,8 +24,9 @@ pub enum FontError {
 /// catches.
 pub fn load() -> Result<Typeface, FontError> {
     let unpack = |bytes: &[u8]| wuff::decompress_woff2(bytes).map_err(FontError::Woff2);
-    // Of two `@font-face` rules for one family, a browser tries the one written last first.
-    Ok(Typeface::new([unpack(LATIN_EXT)?, unpack(LATIN)?])?)
+    // The latin-ext file also has a space, a no-break space, NUL and CR, outside its
+    // `unicode-range`: a browser takes those from the latin file, so it is listed first.
+    Ok(Typeface::new([unpack(LATIN)?, unpack(LATIN_EXT)?])?)
 }
 
 #[cfg(test)]

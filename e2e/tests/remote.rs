@@ -431,6 +431,51 @@ async fn new_song_typed_in_the_editor_goes_on_screen() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "needs a WebDriver server (just e2e)"]
+async fn the_editor_preview_follows_a_recalibration() -> anyhow::Result<()> {
+    let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
+    let mut calibration = server.remote("calibration").await?;
+    with_engine(Browser::for_remote(), 1280, 900, async |remote| {
+        remote.goto(server.url("/remote/")).await?;
+        remote.query(By::Css("[data-testid=tab-zestaw]")).first().await?.wait_until().clickable().await?;
+        open_tab(remote, "zestaw").await?;
+        let new_song = remote.query(By::Css("[data-testid=new-song]")).first().await?;
+        new_song.wait_until().clickable().await?;
+        new_song.click().await?;
+        let lyrics = remote.query(By::Css("[data-testid=editor-lyrics]")).first().await?;
+        lyrics.wait_until().displayed().await?;
+        lyrics.clear().await?;
+        // Long enough for the width to decide the size, short enough to stay above 36 px.
+        lyrics.send_keys(typed("[V1]\n Linia syntetyczna, która ustala rozmiar podglądu")).await?;
+        let preview = ".editor-slide [data-font-px]";
+        let size = |remote: &WebDriver| {
+            let remote = remote.clone();
+            async move { attribute(&remote, preview, "data-font-px").await.parse::<u32>().unwrap_or(0) }
+        };
+        wait_until(Duration::from_secs(10), || async { size(remote).await > 0 }).await?;
+        let wide = size(remote).await;
+
+        // Another remote calibrates: a pillar takes a third of the width. The open editor asks for
+        // its preview again and draws it at the new, smaller size, which fits the narrower area.
+        let zone = sursum_e2e::profile_with_zone(48, sursum_protocol::Rect::new(1300, 0, 620, 1080));
+        let outcome = calibration.command(zone).await?;
+        anyhow::ensure!(matches!(outcome, sursum_protocol::CmdOutcome::Applied { .. }), "{outcome:?}");
+        let shrunk = wait_until(Duration::from_secs(10), || async {
+            let now = size(remote).await;
+            now > 0 && now < wide
+        })
+        .await;
+        anyhow::ensure!(shrunk.is_ok(), "the editor preview kept {wide} px after the text area narrowed");
+        let script = "const box = document.querySelector('.editor-slide .sursum-lines');
+                      return !!box && box.scrollWidth <= box.clientWidth;";
+        let fits = remote.execute(script, Vec::new()).await?.json().as_bool() == Some(true);
+        anyhow::ensure!(fits, "the editor preview overflows its text area");
+        Ok(())
+    })
+    .await
+}
+
 /// A tiny HTTP GET for checks outside the browser.
 async fn reqwest_like_get(url: &str) -> anyhow::Result<String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
