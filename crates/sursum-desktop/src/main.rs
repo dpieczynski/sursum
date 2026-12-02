@@ -29,8 +29,9 @@ fn main() -> anyhow::Result<()> {
     let result = run(&log);
     if let Err(error) = &result {
         // On Windows the program has no console, so an error returned from `main` is printed to
-        // nowhere; the log file is the only trace. This covers a window that cannot open (e.g.
-        // WebView2 missing), where there is no web view to show a message page in either.
+        // nowhere; the log file is the only trace. A window that cannot open has no web view to
+        // show a message page in; for the one cause people can fix themselves, WebView2 missing
+        // on an older Windows 10, the window module shows a message box first.
         tracing::error!(?error, "the program stopped with an error");
     }
     result
@@ -38,8 +39,8 @@ fn main() -> anyhow::Result<()> {
 
 /// Opens the window, starts the server for it and stops the server when the window closes.
 fn run(log: &logging::LogFile) -> anyhow::Result<()> {
-    let data_dir = data_dir::default();
-    let web_data = data_dir.as_ref().map(|dir| dir.join("webview"));
+    let data_dir = data_dir::library();
+    let web_data = data_dir::web_view();
 
     // The window's toolkit wants the main thread; the server runs on the runtime's workers.
     let runtime = tokio::runtime::Runtime::new().context("starting the async runtime")?;
@@ -95,7 +96,7 @@ fn start(
     data_dir: Option<&Path>,
     log: &logging::LogFile,
 ) -> Result<Started, Failure> {
-    let data_dir: PathBuf = data_dir.context("this account has no folder for application data")?.to_owned();
+    let data_dir: PathBuf = data_dir.context("this account has no home folder")?.to_owned();
     std::fs::create_dir_all(&data_dir).with_context(|| format!("creating {}", data_dir.display()))?;
     let instance = instance::Instance::claim(&data_dir).context("locking the data folder")?;
     let Some(instance) = instance else {

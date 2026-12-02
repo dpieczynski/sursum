@@ -12,6 +12,7 @@ use tao::window::{Icon, WindowBuilder};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 use super::{Content, is_web_link, stays_inside};
+use crate::messages;
 
 /// Shows what `start` returns until the window is closed. The web view keeps its own data in
 /// `web_data` (by default WebView2 would put it next to the program, which may be read-only).
@@ -43,7 +44,15 @@ pub fn run(title: &str, web_data: Option<&Path>, start: impl FnOnce() -> Content
         }
         Content::Message(html) => builder.with_html(html.as_str()),
     };
-    let _view = builder.build(&window).context("starting WebView2")?;
+    let _view = match builder.build(&window) {
+        Ok(view) => view,
+        Err(error) if is_runtime_missing(&error) => {
+            drop(window);
+            offer_runtime_download();
+            return Err(error).context("the WebView2 Runtime is not installed");
+        }
+        Err(error) => return Err(error).context("starting WebView2"),
+    };
     // `run_return`, unlike `run`, comes back when the window closes, so the server can stop
     // cleanly (and finish writing the database) before the program exits.
     event_loop.run_return(|event, _, control_flow| {
@@ -61,6 +70,33 @@ fn window_icon() -> Option<Icon> {
     const SIZE: u32 = 64;
     let rgba = include_bytes!("../../assets/sursum-64.rgba").to_vec();
     Icon::from_rgba(rgba, SIZE, SIZE).ok()
+}
+
+/// What `CreateCoreWebView2EnvironmentWithOptions` returns when no WebView2 Runtime is installed:
+/// `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`.
+const RUNTIME_NOT_FOUND: u32 = 0x8007_0002;
+
+/// True if the web view failed because Windows has no WebView2 Runtime (some older Windows 10
+/// installations; Windows 11 ships it).
+fn is_runtime_missing(error: &wry::Error) -> bool {
+    matches!(
+        error,
+        wry::Error::WebView2Error(webview2_com::Error::WindowsError(error))
+            if error.code().0.cast_unsigned() == RUNTIME_NOT_FOUND
+    )
+}
+
+/// Says in a message box what is missing and, if the user agrees, opens Microsoft's download
+/// page. There is no web view to show a page in, and the program has no console.
+fn offer_runtime_download() {
+    let text = messages::webview2_missing();
+    let answer =
+        win_msgbox::warning::<win_msgbox::YesNo>(&text).title(messages::WEBVIEW2_MISSING_TITLE).show();
+    match answer {
+        Ok(win_msgbox::YesNo::Yes) => open_in_browser(messages::WEBVIEW2_DOWNLOAD),
+        Ok(win_msgbox::YesNo::No) => {}
+        Err(code) => tracing::warn!(code, "could not show the message box"),
+    }
 }
 
 /// Hands a web link to the default browser (Explorer opens URLs with it).
