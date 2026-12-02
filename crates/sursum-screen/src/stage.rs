@@ -49,8 +49,15 @@ pub struct Shown {
 }
 
 impl Shown {
-    fn same_as(&self, deck_id: &DeckId, slide: &Slide, layout: &ScreenLayout) -> bool {
-        &self.deck_id == deck_id && self.slide.key == slide.key && &self.layout == layout
+    /// Whether this layer already shows what `incoming` would: the same slide in the same layout
+    /// at the same size, with its picture if it has one. A picture that could not be loaded
+    /// before and arrived now is a change, so the slide is drawn again with it.
+    fn same_as(&self, incoming: &Shown) -> bool {
+        self.deck_id == incoming.deck_id
+            && self.slide == incoming.slide
+            && self.layout == incoming.layout
+            && self.font_px == incoming.font_px
+            && self.picture.is_some() == incoming.picture.is_some()
     }
 }
 
@@ -185,19 +192,19 @@ impl Stage {
             return;
         };
         let Some(slide) = shown_slide(&live) else { return };
-        if self.front.as_ref().is_some_and(|front| front.same_as(&live.deck.deck_id, &slide, &state.layout)) {
-            return;
-        }
         let picture = matches!(slide.body, SlideBody::Image { .. }).then_some(picture).flatten();
-        self.next_layer += 1;
         let incoming = Shown {
-            id: LayerId(self.next_layer),
+            id: LayerId(self.next_layer + 1),
             deck_id: live.deck.deck_id,
             slide,
             layout: state.layout,
             font_px: live.fit.font_px,
             picture,
         };
+        if self.front.as_ref().is_some_and(|front| front.same_as(&incoming)) {
+            return;
+        }
+        self.next_layer += 1;
         if state.transition_ms == 0 {
             self.front = Some(incoming);
             self.transitions += 1;
@@ -215,6 +222,19 @@ impl Stage {
         if self.front.take().is_some() {
             self.transitions += 1;
         }
+    }
+
+    /// Black and nothing else, at once: the server cannot be followed (another protocol), so
+    /// neither its slide nor its logo or calibration card may stay up (hard rule 3). The next
+    /// snapshot starts as after a start: its overlay shows without a fade.
+    pub fn blank(&mut self, now: Instant) {
+        self.clear();
+        self.overlay = Overlay::None;
+        self.overlay_fade = OverlayFade::settled(0.0, now);
+        self.cover = Overlay::Black;
+        self.logo = None;
+        self.calibration = None;
+        self.seen_a_snapshot = false;
     }
 
     /// Ends what has run its time. Call before drawing each frame.

@@ -26,8 +26,8 @@ sources on 2026-12-02):
 | Licence | `GPL-3.0-only OR` two Slint licences; the royalty-free one excludes embedded use, so for us GPL-3.0-*only*, which would pin the device binary to GPLv3 | MIT / BSD-3-Clause / MIT (passes `cargo deny` as is) |
 | MSRV | 1.95 (workspace: 1.89) | ≤ 1.85 |
 | Rendering on the Pi 5 | FemtoVG or Skia over GBM/EGL (v3d), or its software renderer on dumb buffers; backend called experimental in its docs | software rasteriser into two DRM dumb buffers, page flips; no GPU, no Mesa |
-| Mode | the connector's *preferred* mode first, the CRTC's current mode only as a fallback (`select_default_mode`, as Weston): a 4K TV would get 4K30 over the kernel's forced 1080p60, as cage did | the CRTC's current mode (the kernel's `video=…@60D`), then the command line's `USERDEF` mode, then preferred |
-| Hotplug | display chosen once at start; no hotplug handling found in its LinuxKMS sources | checks every second that the CRTC still shows our buffer in our mode and sets it again if not; keeps looking while no display is connected |
+| Mode | the connector's *preferred* mode first, the CRTC's current mode only as a fallback (`select_default_mode`, as Weston): a 4K TV would get 4K30 over the kernel's forced 1080p60, as cage did; `SLINT_DRM_MODE=1920x1080@60` can name a mode, but it still does not follow the kernel's command line | the CRTC's current mode (the kernel's `video=…@60D`), then the command line's `USERDEF` mode, then preferred |
+| Hotplug | display chosen once at start; no hotplug handling found in its LinuxKMS sources | checks every second that the CRTC still shows our buffer in our mode, the connector's `link-status` and whether the display came back, and sets the mode again if needed; keeps looking (probing the connectors) while no display is connected |
 | System libraries | fontconfig always; libseat/libinput/libudev/xkbcommon unless features are trimmed | none beyond glibc (DRM through ioctls, no libdrm) |
 | Text | its own text stack and font loading | the server's own shaping (`sursum-font`, the same `harfrust` and font files as ADR 0031): rows are exactly as wide as the server measured |
 | Tests | needs its testing backend or a custom platform | `Stage` (pure, time passed in) + `Painter` (frame into memory): deterministic pixel tests in `cargo test` |
@@ -45,23 +45,39 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   once (black from the process's first moment, at boot and after every restart); a page flip per
   frame, so every frame appears whole at a vertical blank. The mode is the kernel's (ADR 0013's
   `video=HDMI-A-1:1920x1080@60D`); another mode means another kernel command line, as before. If
-  the display is lost (a hotplug reset the CRTC, another program drew, DRM master went away) the
-  screen sets its mode again or reopens the card, checking once a second. When the process ends
-  the kernel removes its buffers: black.
+  the display is lost (a hotplug reset the CRTC, the link went bad, the display was plugged back
+  in, another program drew, DRM master went away) the screen sets its mode again or reopens the
+  card, checking once a second. A page flip that does not answer within 250 ms is followed by mode
+  sets until one succeeds, so its late event is never taken for the next flip's. The buffers stay
+  mapped while the display is in use. When the process ends the kernel removes its buffers: black.
 - **Drawing**: in software with `tiny-skia` (anti-aliased paths, bicubic picture scaling), the
   1920×1080 stage scaled to the mode and centred. Text is shaped by `sursum-font` (the server's
   `Typeface`, moved out of `sursum-core` into a crate both use) and its glyph outlines are filled;
   layout mirrors the web slide (`pre` rows, line height 1.25, flex-centred, clipped to the content
   rectangle). Pictures are `object-fit: contain` in the content rectangle; the logo is centred there
-  at most 60 % of it and never larger than itself; the test card matches `sursum-slide`'s.
+  at most 60 % of it and never larger than itself; the test card matches `sursum-slide`'s. A
+  character the bundled font lacks (e.g. ℟, ℣, a Cyrillic letter) takes the one em the server
+  measured for it and is drawn as a hollow box there, logged once, never left out as if it were a
+  space; the remote's preview draws it in a browser's fallback font.
 - **Semantics** (`stage.rs`), those of the web screen's `LayeredStage`: two opaque content layers;
   only the newest snapshot matters (a new one finishes a running crossfade and starts from there);
   the same slide again after a reconnect changes nothing; nothing live is black at once; the first
   snapshot after start shows its overlay without a fade; black stays plain black, the logo stays
   while its overlay fades out; masks above content, the overlay above masks, the test card above
   everything; a picture or logo is fetched (`GET /assets/{id}`) and decoded before the snapshot that
-  needs it is shown, and a newer snapshot meanwhile replaces it unseen. A server of another protocol
-  version (it sends no snapshots) turns the screen black.
+  needs it is shown, and a newer snapshot meanwhile replaces it unseen (and cancels the fetch);
+  only what a snapshot shows at once is waited for, so black, the logo or the test card never
+  wait for a picture they cover. A picture that could not be loaded leaves its slide black until
+  a later snapshot brings it, which then redraws the slide. A server of another protocol version
+  (it sends no snapshots) turns everything black, slide, logo and test card alike; the screen
+  then retries with the growing backoff and says so once in its log.
+- **Health**: the server learns that the screen works only from its WebSocket (the screen guard,
+  `/healthz/trial`), which runs on its own thread. So the connection is held only while the
+  render loop beats (at least once a second) with a display (`health.rs`): a screen that cannot
+  open the display or whose render loop hangs leaves the server within about a second, the guard
+  restarts the unit, and a system update whose screen cannot draw fails its trial and is rolled
+  back. On the device the kernel forces the connector on, so a TV that is off still counts as a
+  display.
 - **Cost per frame**: each layer is rasterised once when it appears (≈ 25 ms for a text slide on an
   x86 laptop); a crossfade frame only mixes two prepared layers, ≈ 1 ms on the same laptop. A Pi 5
   core is several times slower; the hardware check measures it. Should it not keep 60 Hz, the
@@ -77,10 +93,12 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
 - **Tests**: `crates/sursum-screen/tests/pixels.rs` (black first frame, text at the server's size
   and centred, crossfade start and end states and a superseded crossfade, reconnect without a
   transition, nothing live, the gap, masks, black over a slide and moving on under it, the logo and
-  its fade-out, pictures, a missing picture, the calibration card, a smaller mode) and
-  `tests/server.rs` against a stand-in server (black before any server, the last slide kept while
-  the server is down and no transition on reconnect, black after a server comes back with nothing
-  live or with another protocol, a picture shown only once decoded). The e2e remote tests watch the
+  its fade-out, a large logo, pictures, a missing picture, a character outside the font, the
+  calibration card, a smaller mode) and `tests/server.rs` against a stand-in server (black before
+  any server, the last slide kept while the server is down and no transition on reconnect, black
+  after a server comes back with nothing live or with another protocol, also over the logo and the
+  test card, a picture shown only once decoded, a picture that loads on a later snapshot, black not
+  waiting for a hidden picture, a screen without a display never saying hello). The e2e remote tests watch the
   real screen offscreen (`shown.json`, `frame.png`) instead of a browser page.
 
 ## Consequences

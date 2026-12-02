@@ -15,6 +15,8 @@ use sursum_protocol::{ClientId, ClientMsg, PROTOCOL_VERSION, Role, ScreenState, 
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::health::Health;
+
 /// Build identifier compiled in; compared with the server's in `Welcome` (only logged: the
 /// screen and the server come with the same system, ADR 0022).
 pub const BUILD_ID: &str = match option_env!("SURSUM_BUILD_ID") {
@@ -46,15 +48,37 @@ pub fn backoff(failed_attempts: u32) -> Duration {
     Duration::from_millis(BACKOFF_START_MS.saturating_mul(1 << failed_attempts.min(10)).min(BACKOFF_MAX_MS))
 }
 
+/// How often an open connection asks whether the screen still draws.
+const HEALTH_CHECK: Duration = Duration::from_secs(1);
+
 /// Follows the server at `address` (`host:port`) for ever, calling `on_event` for what it says.
-pub async fn follow(address: String, mut on_event: impl FnMut(Event)) {
+/// It connects only while `health` says the screen draws, and leaves as soon as it does not, so
+/// the server never counts a screen that shows nothing (`health.rs`).
+pub async fn follow(address: String, health: Health, mut on_event: impl FnMut(Event)) {
     let client_id = ClientId(format!("screen-{:08x}", random()));
     let mut failed_attempts = 0;
+    let mut incompatible = false;
     loop {
-        let delay = match session(&address, &client_id, &mut on_event).await {
+        wait_until_drawing(&health).await;
+        let delay = match session(&address, &client_id, &health, &mut on_event).await {
             Ok(()) => {
                 failed_attempts = 0;
+                incompatible = false;
                 backoff(0)
+            }
+            Err(ConnectError::Incompatible { protocol }) => {
+                // Said once, not at every retry; the retries back off like failures.
+                if !incompatible {
+                    tracing::error!(
+                        protocol,
+                        ours = PROTOCOL_VERSION,
+                        "the server speaks another protocol; showing black"
+                    );
+                    on_event(Event::Incompatible);
+                    incompatible = true;
+                }
+                failed_attempts += 1;
+                backoff(failed_attempts - 1)
             }
             Err(error) => {
                 tracing::debug!(%error, "no connection to the server");
@@ -74,6 +98,19 @@ enum ConnectError {
     Timeout,
     #[error(transparent)]
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
+    #[error("the server speaks protocol {protocol}")]
+    Incompatible { protocol: u16 },
+}
+
+/// Waits until the screen draws (checked every 100 ms), saying so once if it has to wait.
+async fn wait_until_drawing(health: &Health) {
+    if health.drawing() {
+        return;
+    }
+    tracing::info!("waiting for the display before connecting to the server");
+    while !health.drawing() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// One connection, from opening to its end. `Ok` once it had opened (the next attempt starts
@@ -81,6 +118,7 @@ enum ConnectError {
 async fn session(
     address: &str,
     client_id: &ClientId,
+    health: &Health,
     on_event: &mut impl FnMut(Event),
 ) -> Result<(), ConnectError> {
     let url = format!("ws://{address}/ws/screen");
@@ -99,6 +137,8 @@ async fn session(
     }
     let mut heartbeat = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut health_check = tokio::time::interval_at(Instant::now() + HEALTH_CHECK, HEALTH_CHECK);
+    health_check.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last_heard = Instant::now();
     loop {
         tokio::select! {
@@ -113,14 +153,19 @@ async fn session(
                     Ok(ServerMsg::Screen { state }) => on_event(Event::Snapshot(Box::new(state))),
                     Ok(ServerMsg::Welcome { protocol, build_id }) => {
                         if protocol != PROTOCOL_VERSION {
-                            tracing::error!(protocol, ours = PROTOCOL_VERSION, "the server speaks another protocol; showing black");
-                            on_event(Event::Incompatible);
+                            return Err(ConnectError::Incompatible { protocol });
                         } else if build_id != BUILD_ID {
                             tracing::info!(%build_id, ours = BUILD_ID, "the server is another build of the same protocol");
                         }
                     }
                     Ok(_) => {}
                     Err(error) => tracing::warn!(%error, "ignoring a malformed server message"),
+                }
+            }
+            _ = health_check.tick() => {
+                if !health.drawing() {
+                    tracing::warn!("the screen does not draw (no display, or the render loop hangs); leaving the server");
+                    return Ok(());
                 }
             }
             _ = heartbeat.tick() => {

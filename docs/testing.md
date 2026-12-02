@@ -60,11 +60,14 @@ started them another way).
   driven with explicit times and painted offscreen at 1920×1080, pixels checked: black first frame,
   text at the server's size centred and as wide as measured, crossfade start, middle and exact end
   state, a crossfade cut short by a newer snapshot, reconnect without a transition, nothing live,
-  the gap, masks, black over a slide and moving on under it, the logo (size, place, fade-out),
-  pictures, a missing picture, the calibration card, a smaller mode. `tests/server.rs` runs the
+  the gap, masks, black over a slide and moving on under it, the logo (size, place, a large one,
+  fade-out), pictures, a missing picture, a character outside the font (a box), the calibration
+  card, a smaller mode. `tests/server.rs` runs the
   whole screen against a stand-in server: black before any server, the last slide kept while the
   server is down and no transition on reconnect, black when it comes back with nothing live or
-  another protocol, a picture shown only once fetched and decoded. They replaced the WebDriver
+  another protocol (also over the logo and the test card), a picture shown only once fetched and
+  decoded or once a later snapshot brings it, black not waiting for a hidden picture, and a screen
+  without a display never connecting. They replaced the WebDriver
   screen suite that ran the web screen on WPE WebKit. `cargo test --release -p sursum-screen --
   --ignored --nocapture` prints how long drawing a slide and one crossfade frame take.
 - **WASM tests** (`just test-wasm`: `wasm-bindgen-test` with `chromium-driver`, Chromium only): late

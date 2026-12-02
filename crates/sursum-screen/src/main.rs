@@ -58,8 +58,9 @@ fn main() -> anyhow::Result<()> {
         .build()
         .context("starting the network runtime")?;
     let server = arguments.server.clone();
-    runtime.spawn(sursum_screen::feed::run(server, updates));
-    sursum_screen::run::run(output.as_mut(), typeface, &received).context("drawing")?;
+    let health = sursum_screen::health::Health::default();
+    runtime.spawn(sursum_screen::feed::run(server, health.clone(), updates));
+    sursum_screen::run::run(output.as_mut(), typeface, &received, &health).context("drawing")?;
     Ok(())
 }
 

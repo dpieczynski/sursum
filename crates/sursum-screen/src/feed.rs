@@ -10,10 +10,11 @@ use std::time::Duration;
 
 use http_body_util::{BodyExt, Empty, Limited};
 use hyper::body::Bytes;
-use sursum_protocol::{AssetId, ScreenState, SlideBody};
+use sursum_protocol::{AssetId, Overlay, ScreenState, SlideBody};
 use tokio::sync::watch;
 
 use crate::connection::{self, Event};
+use crate::health::Health;
 use crate::picture::Picture;
 use crate::stage::Target;
 
@@ -33,36 +34,54 @@ const FETCH_LIMIT: Duration = Duration::from_secs(10);
 
 /// Follows the server at `address` and sends every update to `updates` until the receiver is
 /// gone.
-pub async fn run(address: String, updates: std::sync::mpsc::Sender<Update>) {
+/// It connects only while `health` says the screen draws.
+pub async fn run(address: String, health: Health, updates: std::sync::mpsc::Sender<Update>) {
     let (events, mut latest) = watch::channel(None::<Event>);
-    tokio::spawn(connection::follow(address.clone(), move |event| {
+    tokio::spawn(connection::follow(address.clone(), health, move |event| {
         events.send_replace(Some(event));
     }));
     let mut pictures: HashMap<AssetId, Arc<Picture>> = HashMap::new();
-    while latest.changed().await.is_ok() {
+    // Set when a newer event interrupted loading: it is already waiting in `latest`.
+    let mut pending = false;
+    loop {
+        if !pending && latest.changed().await.is_err() {
+            return;
+        }
+        pending = false;
         let Some(event) = latest.borrow_and_update().clone() else { continue };
         let update = match event {
             Event::Incompatible => Update::Blank,
             Event::Snapshot(state) => {
-                let needed = needed_pictures(&state);
-                for asset_id in &needed {
-                    if !pictures.contains_key(asset_id)
-                        && let Some(picture) = load(&address, asset_id).await
-                    {
-                        pictures.insert(asset_id.clone(), Arc::new(picture));
+                for asset_id in visible_pictures(&state) {
+                    if pictures.contains_key(asset_id) {
+                        continue;
                     }
-                    if latest.has_changed().unwrap_or(true) {
-                        break;
+                    // A newer snapshot (black, the next slide) cancels the fetch at once.
+                    tokio::select! {
+                        biased;
+                        changed = latest.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                            pending = true;
+                            break;
+                        }
+                        loaded = load(&address, asset_id) => {
+                            if let Some(picture) = loaded {
+                                pictures.insert(asset_id.clone(), Arc::new(picture));
+                            }
+                        }
                     }
                 }
                 // A newer snapshot came while loading: it goes next, this one is never shown.
-                if latest.has_changed().unwrap_or(true) {
+                if pending {
                     continue;
                 }
                 let picture = live_picture(&state).and_then(|asset_id| pictures.get(asset_id).cloned());
                 let logo = state.logo.as_ref().and_then(|asset_id| pictures.get(asset_id).cloned());
-                // Keep what this snapshot shows; the layers drawn keep their own copies.
-                pictures.retain(|asset_id, _| needed.contains(asset_id));
+                // Keep what this snapshot may show; the layers drawn keep their own copies.
+                let referenced = needed_pictures(&state);
+                pictures.retain(|asset_id, _| referenced.contains(asset_id));
                 Update::Show(Box::new(Target { state: *state, picture, logo }))
             }
         };
@@ -75,6 +94,20 @@ pub async fn run(address: String, updates: std::sync::mpsc::Sender<Update>) {
 /// The pictures `state` may show: the live slide's and the logo.
 pub fn needed_pictures(state: &ScreenState) -> Vec<AssetId> {
     live_picture(state).into_iter().chain(state.logo.as_ref()).cloned().collect()
+}
+
+/// The pictures `state` shows at once, which it waits for: the live picture when no overlay
+/// covers it, the logo under "logo". Black, the logo over a picture slide, nothing live and the
+/// calibration card never wait for a picture they hide (one loaded meanwhile is passed on).
+pub fn visible_pictures(state: &ScreenState) -> Vec<&AssetId> {
+    if state.calibration.is_some() {
+        return Vec::new();
+    }
+    match state.overlay {
+        Overlay::None => live_picture(state).into_iter().collect(),
+        Overlay::Logo => state.logo.iter().collect(),
+        Overlay::Black => Vec::new(),
+    }
 }
 
 /// The picture of the live slide, unless the gap after it is shown.

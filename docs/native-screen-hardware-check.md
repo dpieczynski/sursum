@@ -33,9 +33,11 @@ done for WPE (ADR 0027).
 | 10 | **Pictures and logo** | A large JPEG poster, a WebP and the parish logo (PNG with transparency) | whole, sharp, centred, never half-drawn; logo at most 60 % of the text area |
 | 11 | **Exclusion zones and calibration** | Calibrate in Ustawienia: drag a zone; compare the test card with the tablet's | the card matches the tablet; zones are black on slides; text avoids them |
 | 12 | **Polish text** | A song with ąćęłńóśźż and long lines (small size) | correct glyphs, centred rows, nothing cut |
+| 12a | **Characters outside the font** | A text slide with ℟ and ℣ | a hollow box in each place (logged once), the rest of the line where the preview has it |
 | 13 | **Memory over time** | `ps -o rss,pss -C sursum-screen` (or `smem`) before and after 2,000 slide changes, and after 8 idle hours | tens of MB, flat after the burst (WPE: 241 → 269 MB) |
 | 14 | **Boot time** | `journalctl -b -o short-monotonic \| grep -E 'drawing on the display\|connected to the server'` | screen connected well before WPE's ≈ 10.5 s after the kernel started |
 | 15 | **Image size** | `ls -l` of the `.sursum-system` and `df -h /` on the device | clearly below WPE's 429 MB system |
+| 16a | **No display, no presence** | `sudo systemctl stop sursum-kiosk`, then start it with the card taken (e.g. a second `sursum-screen` already running) | `journalctl -u sursum-kiosk` warns once that there is no display; the remote shows the screen missing; the guard restarts the unit |
 | 16 | **Rollback still works** | Install a system update whose screen cannot start (e.g. an image built with a broken `ExecStart`) | the trial fails and the old system comes back |
 
 When all pass: set ADR 0032 to Accepted with the measured numbers, mark ADR 0027 as superseded by

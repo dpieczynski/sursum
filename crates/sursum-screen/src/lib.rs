@@ -15,6 +15,7 @@
 pub mod calibration;
 pub mod connection;
 pub mod feed;
+pub mod health;
 pub mod output;
 pub mod paint;
 pub mod picture;

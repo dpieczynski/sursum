@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use sursum_font::Typeface;
 
 use crate::feed::Update;
+use crate::health::Health;
 use crate::output::Output;
 use crate::paint::Painter;
 use crate::stage::Stage;
@@ -20,7 +21,14 @@ const MAINTENANCE: Duration = Duration::from_secs(1);
 ///
 /// # Errors
 /// An error the output could not recover from.
-pub fn run(output: &mut dyn Output, typeface: Typeface, updates: &Receiver<Update>) -> std::io::Result<()> {
+/// Every pass through the loop (at least one a second) beats `health`, with whether there is a
+/// display to draw on.
+pub fn run(
+    output: &mut dyn Output,
+    typeface: Typeface,
+    updates: &Receiver<Update>,
+    health: &Health,
+) -> std::io::Result<()> {
     let mut stage = Stage::new(Instant::now());
     let mut painter: Option<Painter> = None;
     let mut typeface = Some(typeface);
@@ -29,6 +37,8 @@ pub fn run(output: &mut dyn Output, typeface: Typeface, updates: &Receiver<Updat
     let mut changed = true;
     let mut was_animating = false;
     let mut maintained = Instant::now();
+    // The connection waits for the first beat: give it at once, not after the first wait.
+    health.beat(output.geometry().is_some());
     loop {
         let wait =
             if was_animating { Duration::ZERO } else { MAINTENANCE.saturating_sub(maintained.elapsed()) };
@@ -38,7 +48,7 @@ pub fn run(output: &mut dyn Output, typeface: Typeface, updates: &Receiver<Updat
                 let update = updates.try_iter().last().unwrap_or(update);
                 match update {
                     Update::Show(target) => stage.show(*target, Instant::now()),
-                    Update::Blank => stage.clear(),
+                    Update::Blank => stage.blank(Instant::now()),
                 }
                 changed = true;
             }
@@ -50,13 +60,15 @@ pub fn run(output: &mut dyn Output, typeface: Typeface, updates: &Receiver<Updat
             changed |= output.maintain();
         }
 
+        let display = output.geometry();
+        health.beat(display.is_some());
         let now = Instant::now();
         stage.tick(now);
         let animating = stage.animating(now);
         if !(changed || animating || was_animating) {
             continue;
         }
-        let Some(geometry) = output.geometry() else {
+        let Some(geometry) = display else {
             was_animating = false;
             continue;
         };

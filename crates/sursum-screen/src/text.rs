@@ -72,6 +72,28 @@ fn add_glyphs(
         };
         typeface.draw_glyph(glyph.face, glyph.glyph, &mut sink);
     }
+    for missing in &shaped.missing {
+        add_placeholder(builder, left + missing.x_em as f32 * size, baseline, size);
+    }
+}
+
+/// A hollow box in the one-em slot of a character the font lacks, standing on the baseline
+/// about as tall as a capital, so the gap shows instead of looking like a space. The outer
+/// square runs clockwise and the inner one the other way, so the non-zero fill leaves it hollow.
+fn add_placeholder(builder: &mut PathBuilder, slot_left: f32, baseline: f32, size: f32) {
+    let (left, right) = (slot_left + 0.15 * size, slot_left + 0.85 * size);
+    let (top, bottom) = (baseline - 0.72 * size, baseline);
+    let stroke = 0.08 * size;
+    builder.move_to(left, top);
+    builder.line_to(right, top);
+    builder.line_to(right, bottom);
+    builder.line_to(left, bottom);
+    builder.close();
+    builder.move_to(left + stroke, top + stroke);
+    builder.line_to(left + stroke, bottom - stroke);
+    builder.line_to(right - stroke, bottom - stroke);
+    builder.line_to(right - stroke, top + stroke);
+    builder.close();
 }
 
 /// Places a glyph outline (ems, y up) at its origin in scene pixels (y down).

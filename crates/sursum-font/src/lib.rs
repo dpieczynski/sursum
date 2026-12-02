@@ -86,7 +86,17 @@ pub struct PlacedGlyph {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShapedRow {
     pub glyphs: Vec<PlacedGlyph>,
+    /// Characters no face has, each with the start of the one-em slot it takes: the screen
+    /// draws a placeholder there, so a character the font lacks never silently vanishes.
+    pub missing: Vec<MissingGlyph>,
     pub width_em: f64,
+}
+
+/// A character the bundled font does not have, and where its one-em slot starts in the row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MissingGlyph {
+    pub character: char,
+    pub x_em: f64,
 }
 
 /// How a line of text stands on its baseline, in ems: what a browser centres in the line box.
@@ -134,8 +144,8 @@ impl Typeface {
     }
 
     /// `text` shaped as one row, as [`Typeface::width_em`] measures it. A character no face has
-    /// takes its one em but draws nothing: the screen has no fallback font (the server's text
-    /// comes from the bundled library and editor, which stay within the font).
+    /// takes its one em and is listed in [`ShapedRow::missing`]: the screen has no fallback font,
+    /// so it draws a placeholder box there (a browser would draw some other font's glyph).
     pub fn shape(&self, text: &str) -> ShapedRow {
         // `white-space: pre` keeps tabs; a tab stop is at most eight spaces away.
         let text = text.replace('\t', "        ");
@@ -187,7 +197,10 @@ impl Typeface {
             return;
         }
         let Some((index, face)) = face.map(|index| (index, &self.faces[index])) else {
-            row.width_em += run.chars().filter(|character| !is_invisible(*character)).count() as f64;
+            for character in run.chars().filter(|character| !is_invisible(*character)) {
+                row.missing.push(MissingGlyph { character, x_em: row.width_em });
+                row.width_em += 1.0;
+            }
             return;
         };
         let shaper = ShaperFont::new(&face.font);
@@ -295,11 +308,17 @@ mod tests {
     }
 
     #[test]
-    fn a_character_outside_the_font_takes_one_em_and_draws_nothing() {
+    fn a_character_outside_the_font_takes_one_em_and_is_listed_as_missing() {
         let typeface = bundled().expect("the bundled font");
-        let row = typeface.shape("中");
-        assert_eq!(row.width_em, 1.0);
-        assert!(row.glyphs.is_empty());
+        let row = typeface.shape("a℟b");
+        assert_eq!(row.glyphs.len(), 2);
+        assert_eq!(row.missing.len(), 1);
+        let missing = row.missing[0];
+        assert_eq!(missing.character, '℟');
+        assert_eq!(missing.x_em, typeface.width_em("a"));
+        assert_eq!(row.width_em, typeface.width_em("a") + 1.0 + typeface.width_em("b"));
+        // A zero-width space is not drawn by a browser either: not listed.
+        assert!(typeface.shape("a\u{200B}").missing.is_empty());
     }
 
     /// Counts the outline's commands and keeps its extent.

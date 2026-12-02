@@ -226,8 +226,8 @@ restart after a server restart, so clients apply every snapshot instead of compa
 it shows; if equal, it redraws nothing (no transition). Backoff 250 ms → 5 s with jitter; ping
 every 5 s; no pong for 15 s → reconnect. With another `protocol` the server closes the socket
 right after `Welcome` and sends no snapshot: the remote reloads at once, and the screen
-(`sursum-screen`, a native program that cannot reload itself, ADR 0032) turns black and keeps
-trying, since a slide it can no longer follow must not stay up. Another `build_id` with the same
+(`sursum-screen`, a native program that cannot reload itself, ADR 0032) turns black (its logo and test card too) and keeps
+trying with a growing backoff, since a slide it can no longer follow must not stay up. Another `build_id` with the same
 `protocol` makes the remote reload; the screen only logs it.
 
 ## Type notes

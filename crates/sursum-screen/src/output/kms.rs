@@ -10,8 +10,10 @@
 //! - **Black first**: opening the display shows a black buffer before anything else, and when
 //!   the process ends the kernel takes its buffers away, which leaves the display black too.
 //! - **Late or replugged display**: about once a second the screen checks that the CRTC still
-//!   shows its buffer in its mode; if not (a hotplug reset it, another program drew), it sets
-//!   them again. With no connected display it keeps looking.
+//!   shows its buffer in its mode, that the connector's link is good and whether the display was
+//!   unplugged; if the CRTC lost our buffer or mode (a hotplug reset it, another program drew),
+//!   the link went bad, or the display came back, it sets the mode again. With no connected
+//!   display it keeps looking, probing the connectors (a display plugged in late).
 //! - **DRM master**: the first program to open the card may set modes. While another holds it,
 //!   the screen waits and tries again.
 
@@ -21,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use drm::buffer::DrmFourcc;
-use drm::control::dumbbuffer::DumbBuffer;
+use drm::control::dumbbuffer::{DumbBuffer, DumbMapping};
 use drm::control::{
     Device as ControlDevice, Event, Mode, ModeTypeFlags, PageFlipFlags, connector, crtc, framebuffer,
 };
@@ -33,6 +35,9 @@ use crate::paint::{BYTES_PER_PIXEL, Geometry};
 /// A frame not flipped within this time (no vertical blank comes: the CRTC was switched off
 /// under us) is shown with a mode set instead.
 const FLIP_LIMIT: Duration = Duration::from_millis(250);
+
+/// `DRM_MODE_LINK_STATUS_BAD`, the connector's `link-status` after a failed link training.
+const LINK_STATUS_BAD: u64 = 1;
 
 /// An open DRM device node (`/dev/dri/cardN`).
 struct Card(File);
@@ -46,9 +51,14 @@ impl AsFd for Card {
 impl drm::Device for Card {}
 impl ControlDevice for Card {}
 
-/// One scan-out buffer.
+/// One scan-out buffer, mapped once for as long as the display is used: mapping it for every
+/// frame would cost a map and unmap of 8 MB (page faults, TLB shootdowns) per frame.
 struct Buffer {
-    dumb: DumbBuffer,
+    mapping: DumbMapping<'static>,
+    /// Bytes from one row to the next (may be more than the frame's row).
+    pitch: usize,
+    /// Bytes of one row of a frame.
+    row: usize,
     framebuffer: framebuffer::Handle,
 }
 
@@ -64,19 +74,33 @@ struct Display {
     /// A page flip went unanswered: frames are shown with mode sets until one succeeds, so a
     /// late event of that flip is never taken for the next flip's.
     flip_lost: bool,
+    /// Whether the connector was connected at the last check, to notice a display coming back.
+    connected: bool,
+}
+
+/// What the last check of the display found.
+enum Check {
+    /// Our buffer, in our mode, on a good link.
+    Shown,
+    /// The mode must be set again: the CRTC lost our buffer or mode, the link went bad, or the
+    /// display was plugged back in.
+    SetAgain(&'static str),
 }
 
 /// The display, found and taken over on the first card that has one.
 pub struct Kms {
     devices: PathBuf,
     display: Option<Display>,
+    /// The last reason no display could be used, so a new one is logged as a warning and the
+    /// same one again (once a second) only at debug level.
+    last_failure: Option<String>,
 }
 
 impl Kms {
     /// Looks for a display under `devices` (normally `/dev/dri`) and shows black on it at once.
     /// Without one yet, [`Output::maintain`] keeps looking.
     pub fn new(devices: &Path) -> Kms {
-        let mut kms = Kms { devices: devices.to_owned(), display: None };
+        let mut kms = Kms { devices: devices.to_owned(), display: None, last_failure: None };
         kms.find_display();
         kms
     }
@@ -88,8 +112,18 @@ impl Kms {
                 let (refresh, connector) = (display.mode.vrefresh(), display.connector);
                 tracing::info!(width, height, refresh, ?connector, "drawing on the display");
                 self.display = Some(display);
+                self.last_failure = None;
             }
-            Err(error) => tracing::debug!(%error, "no display yet"),
+            Err(error) => {
+                let failure = error.to_string();
+                if self.last_failure.as_ref() == Some(&failure) {
+                    tracing::debug!(%error, "no display yet");
+                } else {
+                    // A missing group, another DRM master, no card: visible without debug logs.
+                    tracing::warn!(%error, "no display to draw on yet; trying again every second");
+                    self.last_failure = Some(failure);
+                }
+            }
         }
     }
 
@@ -120,12 +154,10 @@ impl Output for Kms {
             self.find_display();
             return self.display.is_some();
         };
-        match display.still_shown() {
-            Ok(true) => false,
-            Ok(false) => {
-                tracing::info!(
-                    "the display lost our picture (a hotplug or another program); setting it again"
-                );
+        match display.check() {
+            Ok(Check::Shown) => false,
+            Ok(Check::SetAgain(why)) => {
+                tracing::info!(why, "setting the display's mode again");
                 if let Err(error) = display.set_mode() {
                     self.lose_display(&error);
                     return false;
@@ -144,7 +176,7 @@ impl Display {
     /// Copies `frame` into the back buffer and flips to it at the next vertical blank.
     fn show(&mut self, frame: &[u8]) -> std::io::Result<()> {
         let back = 1 - self.front;
-        copy_into(&self.card, &mut self.buffers[back].dumb, frame)?;
+        self.buffers[back].copy_from(frame);
         if self.flip_lost {
             // The lost flip may still complete: never queue another one behind it.
             self.front = back;
@@ -155,21 +187,20 @@ impl Display {
         }
         // An event left from before (none is expected) must not answer this flip.
         self.drain_events()?;
-        let flipped = self
-            .card
-            .page_flip(self.crtc, self.buffers[back].framebuffer, PageFlipFlags::EVENT, None)
-            .and_then(|()| self.wait_for_flip());
+        let queued =
+            self.card.page_flip(self.crtc, self.buffers[back].framebuffer, PageFlipFlags::EVENT, None);
         self.front = back;
-        match flipped {
-            Ok(true) => Ok(()),
-            // No vertical blank came (the CRTC is off, or another mode is set): show this
-            // buffer with a mode set, and the next frames too until one succeeds.
-            Ok(false) => {
-                self.flip_lost = true;
-                self.set_mode()
-            }
-            Err(_) => self.set_mode(),
+        if queued.is_err() {
+            // Nothing was queued (the CRTC is off, or another mode is set): a mode set shows it.
+            return self.set_mode();
         }
+        if !matches!(self.wait_for_flip(), Ok(true)) {
+            // The flip is queued but did not answer in time (or waiting failed): it may still
+            // complete, so the next frames use mode sets until one succeeds.
+            self.flip_lost = true;
+            return self.set_mode();
+        }
+        Ok(())
     }
 
     /// Waits for this CRTC's page flip; false if it did not come in time.
@@ -180,10 +211,11 @@ impl Display {
             if left.is_zero() || !self.readable(left)? {
                 return Ok(false);
             }
-            let flipped = self.card.receive_events()?.into_iter().any(|event| match event {
-                Event::PageFlip(flip) => flip.crtc == self.crtc,
-                _ => false,
-            });
+            let flipped =
+                interruptible(|| self.card.receive_events())?.into_iter().any(|event| match event {
+                    Event::PageFlip(flip) => flip.crtc == self.crtc,
+                    _ => false,
+                });
             if flipped {
                 return Ok(true);
             }
@@ -192,20 +224,28 @@ impl Display {
 
     /// Reads and drops whatever events are queued, without waiting.
     fn drain_events(&self) -> std::io::Result<()> {
-        while self.readable(std::time::Duration::ZERO)? {
-            let _ = self.card.receive_events()?;
+        while self.readable(Duration::ZERO)? {
+            let _ = interruptible(|| self.card.receive_events())?;
         }
         Ok(())
     }
 
-    /// Whether an event can be read within `wait`.
-    fn readable(&self, wait: std::time::Duration) -> std::io::Result<bool> {
-        let timeout = Timespec {
-            tv_sec: i64::try_from(wait.as_secs()).unwrap_or(i64::MAX),
-            tv_nsec: i64::from(wait.subsec_nanos()),
-        };
-        let mut fds = [PollFd::new(&self.card, PollFlags::IN)];
-        Ok(poll(&mut fds, Some(&timeout))? > 0)
+    /// Whether an event can be read within `wait`. A signal does not cut the wait short.
+    fn readable(&self, wait: Duration) -> std::io::Result<bool> {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let timeout = Timespec {
+                tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
+                tv_nsec: i64::from(left.subsec_nanos()),
+            };
+            let mut fds = [PollFd::new(&self.card, PollFlags::IN)];
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(ready) => return Ok(ready > 0),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     /// Shows the front buffer in our mode (a mode set, not waiting for a vertical blank).
@@ -214,10 +254,25 @@ impl Display {
         self.card.set_crtc(self.crtc, Some(framebuffer), (0, 0), &[self.connector], Some(self.mode))
     }
 
-    /// Whether the CRTC still shows one of our buffers in our mode. The mode is compared by size
-    /// and refresh rate: a driver may report it back with other flags or another name, and a
-    /// full comparison would then set the mode again every second.
-    fn still_shown(&self) -> std::io::Result<bool> {
+    /// Whether the display still shows our picture. The mode is compared by size and refresh
+    /// rate: a driver may report it back with other flags or another name, and a full comparison
+    /// would then set the mode again every second. The connector is read without probing it
+    /// (a probe talks to the display over DDC and may take a while, every second).
+    fn check(&mut self) -> std::io::Result<Check> {
+        let connector = self.card.get_connector(self.connector, false)?;
+        let connected = connector.state() == connector::State::Connected;
+        let came_back = connected && !self.connected;
+        self.connected = connected;
+        if !connected {
+            // Nothing to show it on; keep everything until the display comes back.
+            return Ok(Check::Shown);
+        }
+        if came_back {
+            return Ok(Check::SetAgain("the display was plugged back in"));
+        }
+        if self.link_bad()? {
+            return Ok(Check::SetAgain("the display's link went bad"));
+        }
         let crtc = self.card.get_crtc(self.crtc)?;
         let ours = crtc
             .framebuffer()
@@ -225,7 +280,46 @@ impl Display {
         let same_mode = crtc
             .mode()
             .is_some_and(|mode| mode.size() == self.mode.size() && mode.vrefresh() == self.mode.vrefresh());
-        Ok(ours && same_mode)
+        if ours && same_mode {
+            Ok(Check::Shown)
+        } else {
+            Ok(Check::SetAgain("the display lost our picture (a hotplug or another program)"))
+        }
+    }
+
+    /// Whether the connector's `link-status` says BAD: the kernel asks for a new mode set then
+    /// (after a failed link training on a replug).
+    fn link_bad(&self) -> std::io::Result<bool> {
+        let properties = self.card.get_properties(self.connector)?;
+        for (handle, value) in properties.iter() {
+            let info = self.card.get_property(*handle)?;
+            if info.name().to_bytes() == b"link-status" {
+                return Ok(*value == LINK_STATUS_BAD);
+            }
+        }
+        Ok(false)
+    }
+}
+
+impl Buffer {
+    /// Copies a frame in, row by row (the buffer's rows may be longer than the frame's).
+    fn copy_from(&mut self, frame: &[u8]) {
+        let row = self.row;
+        for (source, target) in
+            frame.chunks_exact(row).zip(self.mapping.as_mut().chunks_exact_mut(self.pitch))
+        {
+            target[..row].copy_from_slice(source);
+        }
+    }
+}
+
+/// Runs `call` again when a signal interrupted it.
+fn interruptible<T>(mut call: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match call() {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            result => return result,
+        }
     }
 }
 
@@ -255,13 +349,15 @@ fn open_card(path: &Path) -> std::io::Result<Card> {
     Ok(Card(OpenOptions::new().read(true).write(true).open(path)?))
 }
 
-/// Picks the display on `card`, makes two black buffers and shows one.
+/// Picks the display on `card`, makes two black buffers and shows one. The connectors are
+/// probed (EDID read again), so a display plugged in after the kernel last looked is seen; this
+/// runs only at start and while no display is in use.
 fn take_display(card: Card) -> std::io::Result<Display> {
     // A render-only card (the Pi's v3d) has no resources: skipped with this error.
     let resources = card.resource_handles()?;
     let mut candidates = Vec::new();
     for handle in resources.connectors() {
-        let info = card.get_connector(*handle, false)?;
+        let info = card.get_connector(*handle, true)?;
         if info.state() != connector::State::Connected || info.modes().is_empty() {
             continue;
         }
@@ -287,7 +383,16 @@ fn take_display(card: Card) -> std::io::Result<Display> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "the display has no modes"))?;
     let (width, height) = mode.size();
     let buffers = [black_buffer(&card, width, height)?, black_buffer(&card, width, height)?];
-    let display = Display { card, connector: info.handle(), crtc, mode, buffers, front: 0, flip_lost: false };
+    let display = Display {
+        card,
+        connector: info.handle(),
+        crtc,
+        mode,
+        buffers,
+        front: 0,
+        flip_lost: false,
+        connected: true,
+    };
     display.set_mode()?;
     Ok(display)
 }
@@ -315,22 +420,16 @@ fn choose_mode(current: Option<Mode>, modes: &[Mode]) -> Option<Mode> {
         .or_else(|| modes.first().copied())
 }
 
+/// A black buffer of the mode's size with its framebuffer, mapped for good. The dumb buffer's
+/// handle is leaked (a few bytes per display taken) so its mapping can live as long as the
+/// display; the kernel frees the buffer itself when the card is closed.
 fn black_buffer(card: &Card, width: u16, height: u16) -> std::io::Result<Buffer> {
-    let mut dumb = card.create_dumb_buffer((u32::from(width), u32::from(height)), DrmFourcc::Xrgb8888, 32)?;
-    card.map_dumb_buffer(&mut dumb)?.as_mut().fill(0);
-    let framebuffer = card.add_framebuffer(&dumb, 24, 32)?;
-    Ok(Buffer { dumb, framebuffer })
-}
-
-/// Copies a frame into a buffer whose rows may be longer than the frame's (its pitch).
-fn copy_into(card: &Card, dumb: &mut DumbBuffer, frame: &[u8]) -> std::io::Result<()> {
     use drm::buffer::Buffer as _;
-    let (width, _) = dumb.size();
+    let dumb = card.create_dumb_buffer((u32::from(width), u32::from(height)), DrmFourcc::Xrgb8888, 32)?;
+    let framebuffer = card.add_framebuffer(&dumb, 24, 32)?;
     let pitch = dumb.pitch() as usize;
-    let row = width as usize * BYTES_PER_PIXEL;
+    let dumb: &'static mut DumbBuffer = Box::leak(Box::new(dumb));
     let mut mapping = card.map_dumb_buffer(dumb)?;
-    for (source, target) in frame.chunks_exact(row).zip(mapping.as_mut().chunks_exact_mut(pitch)) {
-        target[..row].copy_from_slice(source);
-    }
-    Ok(())
+    mapping.as_mut().fill(0);
+    Ok(Buffer { mapping, pitch, row: usize::from(width) * BYTES_PER_PIXEL, framebuffer })
 }

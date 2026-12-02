@@ -178,6 +178,10 @@ fn a_crossfade_starts_on_the_old_slide_and_ends_exactly_on_the_new_one() {
     });
     let at = half_grey.expect("a pixel lit only in the first slide") * 4;
     assert!((120..=135).contains(&middle[at]), "halfway it is half grey: {}", middle[at]);
+    // A pixel white in both slides stays white throughout: the layers are opaque, nothing dims.
+    let both = (0..last.len() / 4).find(|pixel| first[pixel * 4] == 255 && last[pixel * 4] == 255);
+    let both = both.expect("a pixel white in both slides") * 4;
+    assert_eq!(middle[both..both + 3], [255, 255, 255], "a pixel lit in both slides dimmed halfway");
     assert_eq!(stage.probe().slide_key, "v2#0");
     assert_eq!(stage.probe().transitions, 2);
 }
@@ -431,4 +435,38 @@ fn how_long_a_crossfade_frame_takes() {
         painter.paint(&stage.view(start + Duration::from_millis(step * 4)), &mut frame);
     }
     println!("drawing a slide: {first:?}; one crossfade frame: {:?}", timed.elapsed() / 60);
+}
+
+#[test]
+fn a_character_outside_the_font_is_drawn_as_a_box_in_its_slot_not_left_out() {
+    let typeface = sursum_font::bundled().expect("the bundled font");
+    let now = Instant::now();
+    let mut stage = Stage::new(now);
+    stage.show(target(state(vec![lyrics("v1#0", &["℟"])], 0, Overlay::None, 0)), now);
+    let frame = frame(&mut painter(), &stage, now);
+    // One em at 100 px, centred: the slot runs from 910 to 1010; the box keeps to its middle.
+    let (left, right) = ink_columns(&frame).expect("something is drawn for the character");
+    assert!(left >= 910 && right <= 1010 && right - left > 50, "box from {left} to {right}");
+    assert_eq!(typeface.width_em("℟"), 1.0, "the server measured one em for it");
+    // Hollow: the middle of the box is black.
+    let (top, bottom) = ink_rows(&frame).expect("drawn");
+    assert_eq!(rgb(&frame, (left + right) / 2, (top + bottom) / 2), [0, 0, 0]);
+}
+
+#[test]
+fn a_large_logo_takes_at_most_sixty_percent_of_the_content_rectangle() {
+    let now = Instant::now();
+    let mut stage = Stage::new(now);
+    let logo = Arc::new(Picture::decode(&png(2000, 1000, [255, 0, 0, 255])).expect("a picture"));
+    let mut logo_state = state(song(), 0, Overlay::Logo, 250);
+    logo_state.logo = Some(AssetId("logo.png".into()));
+    stage.show(Target { state: logo_state, picture: None, logo: Some(logo) }, now);
+    let frame = frame(&mut painter(), &stage, now);
+    // 60 % of 1824 is 1094.4 px wide (and then 547.2 px high, within 60 % of 984), centred at 960.
+    let (left, right) = ink_columns(&frame).expect("the logo");
+    let (top, bottom) = ink_rows(&frame).expect("the logo");
+    let (width, height) = (right - left + 1, bottom - top + 1);
+    assert!((1092..=1096).contains(&width), "{width} px wide");
+    assert!((545..=549).contains(&height), "{height} px high");
+    assert!(((left + right) / 2).abs_diff(960) <= 1 && ((top + bottom) / 2).abs_diff(540) <= 1);
 }

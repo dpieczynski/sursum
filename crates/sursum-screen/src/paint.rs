@@ -8,7 +8,7 @@
 //! like the web screen's `Stage`. Frames are XRGB8888 (`B, G, R, X` bytes), the format of the
 //! KMS dumb buffers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sursum_font::Typeface;
@@ -74,12 +74,21 @@ pub struct Painter {
     layers: HashMap<LayerId, Vec<u8>>,
     logo: Option<(Arc<Picture>, Rect, Vec<u8>)>,
     card: Option<(ScreenProfile, Rect, Vec<u8>)>,
+    /// Characters outside the font already reported, so each is logged once.
+    reported: HashSet<char>,
 }
 
 impl Painter {
     /// A painter for a display of the given geometry.
     pub fn new(typeface: Typeface, geometry: Geometry) -> Painter {
-        Painter { typeface, geometry, layers: HashMap::new(), logo: None, card: None }
+        Painter {
+            typeface,
+            geometry,
+            layers: HashMap::new(),
+            logo: None,
+            card: None,
+            reported: HashSet::new(),
+        }
     }
 
     /// The display's geometry.
@@ -137,8 +146,23 @@ impl Painter {
         self.layers.retain(|id, _| shown.iter().any(|shown| shown.id == *id));
         for shown in shown {
             if !self.layers.contains_key(&shown.id) {
+                self.report_missing(shown);
                 let pixels = self.draw_layer(shown);
                 self.layers.insert(shown.id, pixels);
+            }
+        }
+    }
+
+    /// Logs, once per character, text the bundled font cannot draw: the screen shows a box
+    /// there (`text.rs`), the remote's preview another font's glyph.
+    fn report_missing(&mut self, shown: &Shown) {
+        let (SlideBody::Lyrics { lines } | SlideBody::Text { lines, .. }) = &shown.slide.body else { return };
+        for line in lines {
+            for missing in self.typeface.shape(line).missing {
+                if self.reported.insert(missing.character) {
+                    let code = format!("U+{:04X}", u32::from(missing.character));
+                    tracing::warn!(character = %missing.character, %code, line, "the slide font has no glyph for a character; drawing a box");
+                }
             }
         }
     }

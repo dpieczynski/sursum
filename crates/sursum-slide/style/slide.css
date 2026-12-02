@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Slide rendering shared by the screen and the remote preview. The server chooses the font size
-   from the same font files (ADR 0031), so the text style here and its fitter go together. */
+/* Slide rendering for the remote's previews (the screen draws natively, ADR 0032). The server
+   chooses the font size from the same font files (ADR 0031), so the text style here and its
+   fitter go together. */
 
 @font-face {
   font-family: "Lato";
@@ -63,18 +64,10 @@
   position: absolute;
   inset: 0;
 }
-/* Content layers are opaque black, so a crossfade never dims the screen or shows two slides at
-   once. */
+/* A preview's layer is opaque black, like the screen's. */
 .sursum-opaque {
   background: #000;
 }
-/* The two content layers stay invisible until the transition loop sets their opacity, and are
-   composited from page load, so a first crossfade cannot flash or promote them mid-animation. */
-.sursum-content {
-  opacity: 0;
-  will-change: opacity;
-}
-
 /* The text box: one block per row, never re-flowed (the server chose a size and rows that fit). */
 .sursum-lines {
   position: absolute;
@@ -100,32 +93,6 @@
   background: #000;
 }
 
-.sursum-overlay {
-  position: absolute;
-  inset: 0;
-  background: #000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 250ms linear;
-  /* Composited from the start, so the first black does not promote it mid-fade (suspected cause
-     of a one-frame flash of full-brightness text on a Pi 5 driving 4K). */
-  will-change: opacity;
-}
-.sursum-overlay.visible {
-  opacity: 1;
-}
-.sursum-logo-box {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.sursum-logo {
-  max-width: 60%;
-  max-height: 60%;
-}
 
 /* Calibration test card (ADR 0008): only while an operator calibrates, outside services. */
 .sursum-calibration {
