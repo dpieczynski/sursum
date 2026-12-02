@@ -76,6 +76,11 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     private boolean pickerOffered;
     /** A typed address waiting for the local network permission. */
     private String typedWaiting;
+    /**
+     * What the app last put into the address field, or the operator last sent with Połącz:
+     * anything else there was typed and stays ({@link AddressField}).
+     */
+    private String filledAddress;
     private DeviceFinder finder;
     private WebView web;
     /** The device being loaded or shown, as "host[:port]"; null before the first try. */
@@ -140,7 +145,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     private void begin() {
         String remembered = memory.loaded();
         if (remembered != null) {
-            addressField.setText(remembered);
+            fillAddress(remembered);
             connect(remembered, null);
         } else {
             status.setText(R.string.searching);
@@ -206,6 +211,14 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         }
     }
 
+    /** Shows the address the app connects to, unless the operator has typed another one. */
+    private void fillAddress(String target) {
+        if (AddressField.mayFill(addressField.getText().toString(), filledAddress)) {
+            addressField.setText(target);
+            filledAddress = target;
+        }
+    }
+
     /** The system's picker; the address field gives up the focus so the choice is taken up. */
     private void pick() {
         releaseAddressField();
@@ -242,11 +255,13 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     }
 
     private void connectTyped() {
-        String typed = DeviceAddress.fromTyped(addressField.getText().toString());
+        String shown = addressField.getText().toString();
+        String typed = DeviceAddress.fromTyped(shown);
         if (typed == null) {
             status.setText(R.string.bad_address);
             return;
         }
+        filledAddress = shown; // sent: from now on the app may show where it connects
         releaseAddressField();
         if (!broadAccess) {
             // The picker cannot vouch for a typed address: only the permission reaches it.
@@ -288,7 +303,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         web.stopLoading(); // an earlier load must not finish over the check
         checking = true;
         int mine = ++attempt;
-        addressField.setText(byAddress);
+        fillAddress(byAddress);
         status.setText(getString(R.string.connecting, byAddress));
         network.execute(() -> {
             boolean same = PairingMove.proves(byAddress, server, token);
@@ -331,7 +346,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         int mine = ++attempt;
         address = target;
         fallback = then;
-        addressField.setText(target);
+        fillAddress(target);
         loading = true;
         loadFailed = false;
         status.setText(getString(R.string.connecting, target));
@@ -380,6 +395,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         }
         if (picked) {
             typedWaiting = null; // the operator chose this device instead
+            filledAddress = addressField.getText().toString(); // so the field shows it
             releaseAddressField();
         }
         reach(byName, byAddress);

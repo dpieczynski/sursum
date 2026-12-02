@@ -50,8 +50,9 @@ ADR.
   restart, and allowing it there connects to the typed address. Without the permission the app does not try the `.local` name. Older Androids
   behave as before. The code is `LocalNetwork.java` and `DeviceFinder.pick`.
 - **Find screen.** While no remote has loaded, a find screen (Polish) covers the WebView. When
-  a load fails, it says so and tries the same address again every 5 s. It also connects to any
-  device that discovery reports.
+  a load fails, it says so and tries the same address again every 5 s. An address the operator
+  types stays in the field until it is sent with Połącz; the retries do not overwrite it. It
+  also connects to any device that discovery reports.
 - **Screen and navigation.** `FLAG_KEEP_SCREEN_ON` keeps the screen awake; the web Wake Lock
   API is not used. The app runs in immersive full screen; a swipe shows the system bars for a
   moment. Back moves between the remote's views (its URL fragments) and never leaves the app.
