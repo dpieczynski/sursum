@@ -1,0 +1,84 @@
+---
+source: crates/sursum-protocol/tests/wire.rs
+expression: "Codes\n{\n    errors: &errors, overlays: &overlays, next_steps: &next_steps,\n    display_power: &power, sections: &sections, item_kinds: &item_kinds,\n    masks: &masks, install_refusals: &install, restore_refusals: &restore,\n}"
+---
+{
+  "errors": [
+    "not_found",
+    "no_active_set",
+    "forbidden",
+    "unsupported",
+    "invalid_profile",
+    "display_unreachable",
+    "display_busy",
+    "display_auth_failed",
+    "set_on_screen",
+    "invalid_date",
+    "storage_failed"
+  ],
+  "overlays": [
+    "none",
+    "black",
+    "logo"
+  ],
+  "next_steps": [
+    "slide",
+    "gap",
+    "item",
+    "start",
+    "end"
+  ],
+  "display_power": [
+    {
+      "state": "unknown"
+    },
+    {
+      "state": "on"
+    },
+    {
+      "state": "standby"
+    },
+    {
+      "state": "warming_up"
+    },
+    {
+      "state": "cooling_down"
+    }
+  ],
+  "sections": [
+    "verse",
+    "chorus",
+    "bridge",
+    "pre_chorus",
+    "ending",
+    "intro",
+    "other"
+  ],
+  "item_kinds": [
+    "song",
+    "text",
+    "image",
+    "pause",
+    "missing_song"
+  ],
+  "masks": [
+    "black",
+    "none"
+  ],
+  "install_refusals": [
+    "no_key",
+    "not_supervised",
+    "bad_bundle",
+    "already_current",
+    "failed",
+    "busy"
+  ],
+  "restore_refusals": [
+    "not_supervised",
+    "not_a_backup",
+    "newer_version",
+    "older_version",
+    "too_large",
+    "failed"
+  ]
+}

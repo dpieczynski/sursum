@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use sursum_protocol::Command;
 
+use crate::messages::{Msg, pl};
+
 /// Where the mapping is kept in the browser.
 const STORAGE_KEY: &str = "sursum.keymap";
 
@@ -125,7 +127,7 @@ fn storage() -> Option<web_sys::Storage> {
 /// A readable name for a key in the settings ("Spacja" instead of " ").
 pub fn key_label(key: &str) -> String {
     match key {
-        " " => "Spacja".to_owned(),
+        " " => pl(Msg::KeySpace).to_owned(),
         "ArrowRight" => "→".to_owned(),
         "ArrowLeft" => "←".to_owned(),
         "ArrowUp" => "↑".to_owned(),
@@ -137,6 +139,13 @@ pub fn key_label(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_have_readable_names() {
+        assert_eq!(key_label(" "), "Spacja");
+        assert_eq!(key_label("ArrowLeft"), "←");
+        assert_eq!(key_label("PageDown"), "PageDown");
+    }
 
     #[test]
     fn default_keys_turn_pages_and_black_out() {

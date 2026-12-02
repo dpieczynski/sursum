@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AssetId, ChurchId, ItemId, Rev, SetId, SongId};
 use crate::layout::{ScreenLayout, ScreenProfile};
-use crate::slide::Deck;
+use crate::slide::{Deck, TextFit};
 
 /// The layer above content: nothing, black, or the parish logo.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -26,6 +26,9 @@ pub struct LiveSlide {
     /// until "next" moves on, so the next song's words do not appear before it starts.
     #[serde(default)]
     pub gap: bool,
+    /// How the deck's text is drawn in the screen's content rectangle. Remote previews draw the
+    /// same stage scaled down, so they use it unchanged.
+    pub fit: TextFit,
 }
 
 /// What "next" does from here, so the remote can say it before the operator presses it.
@@ -45,6 +48,19 @@ pub enum NextStep {
     End,
 }
 
+/// Which navigation buttons besides "next" (see [`NextStep`]) would change the screen from
+/// here. The server works it out (hard rule 1), so at a removed live item or over items with
+/// nothing to show the remote enables exactly what the commands would do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AvailableSteps {
+    /// "Previous" (`Command::Prev`) moves back a slide, out of the gap or to the item before.
+    pub prev: bool,
+    /// "Previous item" (`Command::PrevItem`) finds an item to show before this one.
+    pub prev_item: bool,
+    /// "Next item" (`Command::NextItem`) finds an item to show after this one (or starts the set).
+    pub next_item: bool,
+}
+
 /// What "next" does after an item's last slide.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,8 +77,6 @@ pub enum EndOfItem {
 pub struct ScreenState {
     pub rev: Rev,
     pub live: Option<LiveSlide>,
-    /// The next item's deck, so the screen can fit its font size ahead of time.
-    pub upcoming: Option<Deck>,
     pub overlay: Overlay,
     /// Crossfade duration; 0 means an instant cut.
     pub transition_ms: u32,
@@ -184,6 +198,9 @@ pub struct RemoteState {
     /// What "next" does from here.
     #[serde(default)]
     pub next_step: NextStep,
+    /// What "previous", "previous item" and "next item" can do from here.
+    #[serde(default)]
+    pub steps: AvailableSteps,
     /// What "next" does after an item's last slide (a device setting).
     #[serde(default)]
     pub end_of_item: EndOfItem,

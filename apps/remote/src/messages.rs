@@ -94,7 +94,6 @@ pub enum Msg {
     NextSong,
     NothingLive,
     GapAfterItem,
-    SlideOf,
     NextGap,
     StartSet,
     UnderCover,
@@ -237,6 +236,7 @@ pub enum Msg {
     KeysNone,
     KeysLearn,
     KeysPressNow,
+    KeySpace,
     ParishLogo,
     ScreenMissing,
     DeleteSong,
@@ -290,6 +290,7 @@ pub enum Msg {
     SystemUpdateDontSwitchOff,
     SystemUpdateCommitted,
     SystemUpdateRolledBack,
+    SystemUpdateEnded,
     SectionBackup,
     BackupHint,
     BackupDownload,
@@ -305,6 +306,7 @@ pub enum Msg {
     BackupOlderVersion,
     BackupTooLarge,
     BackupFailed,
+    BackupBusy,
     PictureCleanup,
     PictureCleanupTitle,
     PictureCleanupChecking,
@@ -338,7 +340,10 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::HelpRefrain => {
             "Refren zacznij od „Ref.”. Samo „Ref.” w osobnym akapicie powtarza refren w tym miejscu."
         }
-        Msg::HelpSlide => "„||” na końcu linii zaczyna nowy slajd; za długa zwrotka i tak podzieli się sama.",
+        Msg::HelpSlide => {
+            "„||” na końcu linii zaczyna nowy slajd. Za długa zwrotka podzieli się sama; linia „---” \
+             wskazuje, gdzie najlepiej."
+        }
         Msg::HelpOpenSong => "Można też pisać jak w OpenSong: [V1], [C], [B] na początku sekcji.",
         Msg::HelpKeys => "Ctrl+S zapisuje, Ctrl+Enter zapisuje i pokazuje, Esc zamyka.",
         Msg::Advanced => "Zaawansowane",
@@ -420,7 +425,6 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::NextSong => "Następna pozycja",
         Msg::NothingLive => "Nic nie jest wyświetlane. Dotknij pozycji w zestawie albo naciśnij Dalej.",
         Msg::GapAfterItem => "Przerwa po pozycji – pusty ekran",
-        Msg::SlideOf => "slajd",
         Msg::NextGap => "→ przerwa",
         Msg::StartSet => "→ początek zestawu",
         Msg::UnderCover => "pod zasłoną",
@@ -611,6 +615,7 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::KeysNone => "brak",
         Msg::KeysLearn => "Naucz",
         Msg::KeysPressNow => "Naciśnij teraz…",
+        Msg::KeySpace => "Spacja",
         Msg::ParishLogo => "Logo parafii",
         Msg::ScreenMissing => "Ekran nie jest połączony z sursum",
         Msg::DeleteSong => "Usuń pieśń z bazy",
@@ -658,6 +663,9 @@ pub fn pl(msg: Msg) -> &'static str {
         }
         Msg::SystemUpdateCommitted => "Nowa wersja działa.",
         Msg::SystemUpdateRolledBack => "Nowa wersja nie zadziałała – urządzenie wróciło do poprzedniej.",
+        Msg::SystemUpdateEnded => {
+            "Aktualizacja się zakończyła. Szczegóły są w ustawieniach, w części „O programie”."
+        }
         Msg::SectionBackup => "Dane urządzenia",
         Msg::BackupHint => {
             "Pełna kopia: pieśni z historią zmian, zestawy, logo, obrazy, kalibracja i ustawienia \
@@ -685,6 +693,9 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::BackupFailed => {
             "Przywracanie nie powiodło się (np. brak miejsca). Dane urządzenia się nie zmieniły."
         }
+        Msg::BackupBusy => {
+            "Trwa aktualizacja systemu albo przywracanie innej kopii. Spróbuj ponownie za kilka minut."
+        }
         Msg::PictureCleanup => "Usuń nieużywane obrazy",
         Msg::PictureCleanupTitle => "Nieużywane obrazy",
         Msg::PictureCleanupChecking => "Sprawdzanie…",
@@ -708,6 +719,7 @@ pub fn restore_refusal(reason: sursum_protocol::RestoreRefusal) -> Msg {
         RestoreRefusal::OlderVersion => Msg::BackupOlderVersion,
         RestoreRefusal::TooLarge => Msg::BackupTooLarge,
         RestoreRefusal::Failed => Msg::BackupFailed,
+        RestoreRefusal::Busy => Msg::BackupBusy,
     }
 }
 
@@ -803,9 +815,12 @@ pub fn update_lines(status: &sursum_protocol::UpdateStatus) -> Vec<String> {
             } else {
                 ""
             };
-            lines.push(format!(
-                "Aktualizacja do wersji {failed} nie zadziałała – działa poprzednia wersja.{database}"
-            ));
+            let update = if failed.is_empty() {
+                "Aktualizacja".to_owned()
+            } else {
+                format!("Aktualizacja do wersji {failed}")
+            };
+            lines.push(format!("{update} nie zadziałała – działa poprzednia wersja.{database}"));
         }
         None => {}
     }
@@ -940,6 +955,17 @@ pub fn set_date_label(date: &str) -> String {
     time.map_or(day.clone(), |time| format!("{day}, {time}"))
 }
 
+/// "slajd 3 z 7": the live slide's place in its item, lower case because it usually follows
+/// the section name ("Refren · slajd 3 z 7").
+pub fn slide_of(number: usize, count: usize) -> String {
+    format!("slajd {number} z {count}")
+}
+
+/// "→ 4 z 7" under "Dalej": the slide the next press shows, out of the item's slides.
+pub fn next_slide_of(number: usize, count: usize) -> String {
+    format!("→ {number} z {count}")
+}
+
 /// "Pieśni do przejrzenia: 2" (songs changed in two places, ADR 0025).
 pub fn songs_to_review(count: u32) -> String {
     format!("Pieśni do przejrzenia: {count}")
@@ -1071,8 +1097,20 @@ mod tests {
             ["Aktualizacja do wersji v0.3.0 nie zadziałała – działa poprzednia wersja. Pieśni i zestawy \
               wróciły do stanu sprzed aktualizacji."]
         );
+        let mut unnamed = status.clone();
+        if let Some(system) = unnamed.system.as_mut() {
+            system.last =
+                Some(LastSystemUpdate::RolledBack { failed: String::new(), database_restored: false });
+        }
+        assert_eq!(update_lines(&unnamed), ["Aktualizacja nie zadziałała – działa poprzednia wersja."]);
         let testing = UpdateStatus { build: "v0.2.0-1-gabc-dirty".into(), ..status };
         assert!(update_lines(&testing)[0].starts_with("Działa wersja testowa v0.2.0-1-gabc-dirty"));
         assert!(update_lines(&UpdateStatus { build: "dev".into(), system: None }).is_empty());
+    }
+
+    #[test]
+    fn slide_counters_read_in_polish() {
+        assert_eq!(slide_of(3, 7), "slajd 3 z 7");
+        assert_eq!(next_slide_of(4, 7), "→ 4 z 7");
     }
 }

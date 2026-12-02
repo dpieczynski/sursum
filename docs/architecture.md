@@ -43,6 +43,14 @@ Everything is Rust. The apps are Leptos 0.8 CSR compiled to WebAssembly with Tru
 
 Shared wasm crates share data and drawing, never domain logic.
 
+The server embeds both apps' `dist` with rust-embed. Its `build.rs` also stores a brotli and a
+gzip copy of every text file (WebAssembly, JS, CSS, HTML), named by the SHA-256 of the original,
+and `http.rs` sends the copy the request's `Accept-Encoding` allows (`Content-Encoding`, `Vary:
+Accept-Encoding`); nothing is compressed while the server runs. Measured on 2026-12-02: WebKit
+2.54 (WPE, WebKitGTK) asks for gzip only, Chromium (so the Android WebView) for brotli only on
+loopback and gzip on a LAN address, so tablets and the screen get gzip and WebView2 in the
+Windows program brotli.
+
 ## Server state
 
 - One **StateActor** (a thread; rusqlite is synchronous) owns `AppState` and the only writing
@@ -50,7 +58,8 @@ Shared wasm crates share data and drawing, never domain logic.
   global order.
 - Fan-out uses `tokio::sync::watch` with whole snapshots (`ScreenState`, `RemoteState`): slow
   clients skip intermediate states and never overflow.
-- A global `rev: u32` increases on every client-visible change; entities have their own `revision`.
+- A global `rev: u32` increases on every client-visible change; songs, sets and churches are
+  versioned documents with content-addressed version ids (ADR 0025).
 
 ## Program vs. set (ADR 0005)
 
@@ -67,24 +76,30 @@ program exactly as it was.
 `runtime_state` stores the program together with the OS `boot_id`. Same `boot_id` (only the
 process restarted) → full restore. Different `boot_id` (power cut, reboot) → restore the position
 with the logo overlay (black on a device without a logo); one tap shows the slide again. No
-dependency on the clock.
+dependency on the clock. The record names the set holding the live item, which need not be the
+active set (switching sets leaves the program alone, ADR 0005).
 
 ## Rendering
 
 - Fixed 1920×1080 stage scaled with `transform: scale()`; safe-area margins per device.
 - Two content layers (A/B) with **opaque** backgrounds: the next slide is drawn in the hidden
   layer, then faded in over the old one after `document.fonts.ready` and `img.decode()`.
-  Interrupted transitions call `Animation.finish()`; only the newest state is drawn.
+  Interrupted transitions call `Animation.finish()`; only the newest state is drawn. With
+  nothing live (a server that could not restore the position) both layers are hidden: black.
 - Black/logo overlay above everything; masks for exclusion zones below the overlay.
-- One text style for every screen (`sursum-slide/src/theme.rs`: centred white Lato Bold, 36 to
-  120 px); it is drawing, not data, so it is not in the snapshot.
-- One font size per song (`fit_group`): binary search over integer px, **no line wrapping**
-  first (lines come from the server), wrapping only if the minimum size does not fit.
-- The remote preview uses the same `sursum-slide` Leptos components, CSS, fonts and stage. The
-  remotes do not share one engine with the screen: the screen is WPE WebKit (ADR 0027), the
-  remotes Blink on Android and Windows, WebKit in the Linux desktop window (ADRs 0020, 0021). A
-  cross-engine test keeps the fitted font size within 1 px and the line count equal between WPE
-  WebKit and Chromium.
+- One text style for every screen (`sursum-slide/src/theme.rs`: centred white Lato Bold); it is
+  drawing, not data, so it is not in the snapshot.
+- One font size per deck, chosen **on the server** (`sursum_core::fit`, ADR 0031) with the glyph
+  metrics of the same Lato files the pages load (shaped with harfrust): binary search over integer
+  px from 36 to 120, **no line wrapping** (lines come from the slide compiler); only if 36 px is
+  too wide does the server break long lines into rows. The result travels as `LiveSlide.fit`;
+  browsers only draw it and never measure text.
+- The remote preview uses the same `sursum-slide` Leptos components, CSS, fonts and stage, and the
+  same `fit`. The remotes do not share one engine with the screen: the screen is WPE WebKit (ADR
+  0027), the remotes Blink on Android and Windows, WebKit in the Linux desktop window (ADRs 0020,
+  0021). An end-to-end test checks that text drawn at the server's size fits on the screen and in
+  the preview in each of those engines; whether to draw everything with one engine is open (ADR
+  0031, roadmap "Later").
 
 ## The remote (ADR 0017)
 
@@ -143,11 +158,14 @@ rebinding) and file uploads need a custom header (no simple cross-site POSTs).
 SQLite in WAL mode with `synchronous=FULL`, `foreign_keys=ON`; schema migrations are plain SQL
 scripts applied in order and tracked with `PRAGMA user_version` (`sursum-server/src/db.rs`;
 numbering starts above 100, and databases of earlier builds are refused, never converted:
-ADR 0025); backups at every start and before imports, merges, updates and restores with
-`VACUUM INTO` (14 kept); `quick_check` at startup with automatic restore of the last good backup.
+ADR 0025); backups at every start and before imports, merges and restores with `VACUUM INTO`
+into `backups/` (14 kept, numbered rather than dated: ADR 0030), and a separate copy taken when a
+system update is staged (`system-update/`, outside that rotation, ADR 0022); `quick_check` at
+startup with automatic restore of the last good backup.
 
 Songs are versioned documents (ADR 0025, `sursum-core::versions`, `db/songs.rs`): one
-`versions` table holds every saved version with its ancestors, and the heads decide what is
+`versions` table holds every saved version, the heads with all their ancestors (replaced
+versions drop theirs, so it grows linearly: ADR 0025 amendment), and the heads decide what is
 shown (a live version before a deletion, then more changes). Merging a `.sursum` file adds the
 versions this device did not know, so files can travel in any direction and be loaded any
 number of times without duplicating a song.

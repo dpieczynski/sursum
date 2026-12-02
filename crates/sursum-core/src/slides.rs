@@ -242,7 +242,7 @@ fn split_evenly(lines: &[String], max_lines: usize) -> Vec<Vec<String>> {
 /// Wraps slides into a deck with a content-derived id.
 fn build_deck(item_id: &ItemId, title: &str, slides: Vec<Slide>) -> Deck {
     let deck_id = content_id(title, &slides);
-    Deck { fit_group: deck_id.0.clone(), deck_id, item_id: item_id.clone(), title: title.to_owned(), slides }
+    Deck { deck_id, item_id: item_id.clone(), title: title.to_owned(), slides }
 }
 
 /// A short, stable hash of everything that affects how the deck looks.

@@ -16,9 +16,12 @@
 //! The logo cover needs a logo (see [`Program::settle_cover`]): without one it is black, so a
 //! logo set later never appears on screen without anyone asking for it (hard rule 3).
 
-use sursum_protocol::{AssetId, ClientId, Command, Deck, EndOfItem, ItemId, NextStep, Overlay, Rev};
+use sursum_protocol::{
+    AssetId, AvailableSteps, ClientId, Command, Deck, EndOfItem, ItemId, NextStep, Overlay, Rev, SlideKey,
+    SlidePart,
+};
 
-use crate::model::{ItemKind, ServiceSet, SetItem};
+use crate::model::{ServiceSet, SetItem};
 
 /// The slide on screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +38,12 @@ impl Live {
     /// A slide of an item, not in the gap.
     pub fn at(item_id: ItemId, deck: Deck, slide_index: usize) -> Live {
         Live { item_id, deck, slide_index, gap: false }
+    }
+
+    /// Where on screen this is: item, slide (by key, so picking up an edited deck at the same
+    /// slide is not a move) and gap.
+    fn place(&self) -> (&ItemId, Option<&SlideKey>, bool) {
+        (&self.item_id, self.deck.slides.get(self.slide_index).map(|slide| &slide.key), self.gap)
     }
 }
 
@@ -216,25 +225,54 @@ impl Program {
         empty
     }
 
-    /// What "next" would show, without changing anything (for the remote's preview).
+    /// What "next" would show, without changing anything (for the remote's preview). `None` if
+    /// "next" would not move the screen, even if it would pick up an edited deck in place (that
+    /// is still a change [`Program::execute`] reports, but nothing to announce).
     pub fn peek_next(&self, context: &Context<'_>) -> Option<Live> {
-        let mut probe = self.clone();
-        probe.next(context).ok()?;
-        probe.live.filter(|live| Some(live) != self.live.as_ref())
+        self.probe(&Command::Next, context)
     }
 
     /// What kind of step "next" takes from here, so the remote can announce it.
+    /// With nothing live, "next" starts the set only if some item has something to show.
     pub fn next_step(&self, context: &Context<'_>) -> NextStep {
-        let Some(live) = &self.live else {
-            let has_items = context.set.is_some_and(|set| !set.items.is_empty());
-            return if has_items { NextStep::Start } else { NextStep::End };
-        };
-        match self.peek_next(context) {
-            None => NextStep::End,
-            Some(next) if next.gap => NextStep::Gap,
-            Some(next) if next.item_id != live.item_id => NextStep::Item,
-            Some(_) => NextStep::Slide,
+        self.step_to(self.peek_next(context).as_ref())
+    }
+
+    /// What kind of step leads from here to `next`, the result of [`Program::peek_next`]; for a
+    /// caller that needs both and should probe "next" only once.
+    pub fn step_to(&self, next: Option<&Live>) -> NextStep {
+        match (&self.live, next) {
+            (_, None) => NextStep::End,
+            (None, Some(_)) => NextStep::Start,
+            (Some(_), Some(next)) if next.gap => NextStep::Gap,
+            (Some(live), Some(next)) if next.item_id != live.item_id => NextStep::Item,
+            (Some(_), Some(_)) => NextStep::Slide,
         }
+    }
+
+    /// Which of "previous", "previous item" and "next item" would move the screen from here, so
+    /// the remote can enable its buttons without working out the set's order itself (hard
+    /// rule 1). Each is found by trying the command on a copy, so the answer is exactly what the
+    /// command would do, including at the ghost position and over unplayable items.
+    pub fn available_steps(&self, context: &Context<'_>) -> AvailableSteps {
+        AvailableSteps {
+            prev: self.moves(&Command::Prev, context),
+            prev_item: self.moves(&Command::PrevItem, context),
+            next_item: self.moves(&Command::NextItem, context),
+        }
+    }
+
+    /// True if `command` would show something else than what is on screen now.
+    fn moves(&self, command: &Command, context: &Context<'_>) -> bool {
+        self.probe(command, context).is_some()
+    }
+
+    /// What `command` would show, tried on a copy; `None` if it would not move the screen
+    /// (compared by [`Live::place`], so a deck refreshed in place is no move).
+    fn probe(&self, command: &Command, context: &Context<'_>) -> Option<Live> {
+        let mut probe = self.clone();
+        probe.apply(command, context).ok()?;
+        probe.live.filter(|live| Some(live.place()) != self.live.as_ref().map(Live::place))
     }
 
     /// Tells the program that an item was removed from `set` (already without it) at `index`.
@@ -260,17 +298,9 @@ impl Program {
             self.live = Some(Live { slide_index: live.slide_index + 1, ..live });
             return Ok(());
         }
-        let gap = context.end_of_item == EndOfItem::Gap && !self.is_pause(context, &live.item_id);
+        let gap = context.end_of_item == EndOfItem::Gap && !ends_with_pause(&live);
         self.live = Some(Live { gap, ..live });
         if gap { Ok(()) } else { self.step_item(context, 1) }
-    }
-
-    /// True if the item is a pause: it is an empty slide already, so no gap follows it.
-    fn is_pause(&self, context: &Context<'_>, item_id: &ItemId) -> bool {
-        context
-            .set
-            .and_then(|set| set.items.iter().find(|item| &item.id == item_id))
-            .is_some_and(|item| matches!(item.kind, ItemKind::Blank { .. }))
     }
 
     fn prev(&mut self, context: &Context<'_>) -> Result<(), Rejection> {
@@ -433,6 +463,13 @@ impl Program {
             .unwrap_or(live.slide_index.min(fresh.slides.len() - 1));
         Some(Live { item_id: live.item_id, deck: fresh, slide_index, gap: live.gap })
     }
+}
+
+/// True if the live slide is a pause: the screen is empty already, so no gap follows it. Read
+/// from the frozen deck, not the set (ADR 0005): a pause item removed from the set, or one of a
+/// set no longer active, is still a pause.
+fn ends_with_pause(live: &Live) -> bool {
+    live.deck.slides.get(live.slide_index).is_some_and(|slide| slide.part == SlidePart::Pause)
 }
 
 /// Which slide to show when entering an item.
@@ -891,6 +928,110 @@ mod tests {
         let other = ServiceSet { items: vec![song_item("x1", "s1"), song_item("x2", "s2")], ..set.clone() };
         run(&mut program, &other, Command::NextItem).unwrap();
         assert_eq!(position(&program), ("x1".into(), 0));
+    }
+
+    #[test]
+    fn with_nothing_playable_next_does_not_offer_to_start() {
+        let set = ServiceSet { items: vec![song_item("gone", "missing")], ..set() };
+        let context = Context {
+            set: Some(&set),
+            deck_for: &deck_without_missing,
+            end_of_item: EndOfItem::Gap,
+            logo: None,
+        };
+        let mut program = Program::default();
+        assert_eq!(program.next_step(&context), NextStep::End, "\"next\" would do nothing");
+        program.apply(&Command::Next, &context).unwrap();
+        assert_eq!(program.live, None);
+        assert_eq!(program.available_steps(&context), AvailableSteps::default());
+    }
+
+    #[test]
+    fn a_removed_pause_is_still_a_pause_and_gets_no_gap() {
+        let mut set = set();
+        set.items
+            .insert(1, SetItem { id: ItemId::from("p"), kind: ItemKind::Blank { title: "Przerwa".into() } });
+        let mut program = Program::default();
+        with_gap(&mut program, &set, &Command::GoToItemNumber { number: 2 });
+        set.items.remove(1);
+        program.item_removed(&ItemId::from("p"), 1, &set);
+        assert_eq!(program.next_step(&gap_context(&set)), NextStep::Item, "the frozen deck is a pause");
+        with_gap(&mut program, &set, &Command::Next);
+        assert_eq!(position(&program), ("i2".into(), 0));
+        assert!(!program.live.as_ref().unwrap().gap);
+    }
+
+    fn steps(prev: bool, prev_item: bool, next_item: bool) -> AvailableSteps {
+        AvailableSteps { prev, prev_item, next_item }
+    }
+
+    #[test]
+    fn available_steps_say_what_the_buttons_would_do() {
+        let set = set();
+        let context = gap_context(&set);
+        let mut program = Program::default();
+        assert_eq!(program.available_steps(&context), steps(false, false, true), "nothing live");
+        with_gap(&mut program, &set, &Command::GoToItemNumber { number: 1 });
+        assert_eq!(program.available_steps(&context), steps(false, false, true), "first slide of the set");
+        with_gap(&mut program, &set, &Command::GoToSlide { slide_index: 1 });
+        assert_eq!(program.available_steps(&context), steps(true, false, true));
+        with_gap(&mut program, &set, &Command::GoToItemNumber { number: 3 });
+        assert_eq!(program.available_steps(&context), steps(true, true, false), "the last item");
+        with_gap(&mut program, &set, &Command::Next);
+        assert!(program.live.as_ref().unwrap().gap);
+        assert_eq!(program.available_steps(&context), steps(true, true, false), "out of the closing gap");
+        assert_eq!(
+            Program::default().available_steps(&Context { set: None, ..gap_context(&set) }),
+            steps(false, false, false)
+        );
+    }
+
+    #[test]
+    fn available_steps_at_a_removed_live_item_follow_its_former_neighbours() {
+        let mut set = set();
+        let mut program = Program::default();
+        run(&mut program, &set, Command::GoToItemNumber { number: 3 }).unwrap();
+        set.items.remove(2);
+        program.item_removed(&ItemId::from("i3"), 2, &set);
+        let context = gap_context(&set);
+        assert_eq!(
+            program.available_steps(&context),
+            steps(true, true, false),
+            "items stand before the ghost"
+        );
+        set.items.clear();
+        assert_eq!(program.available_steps(&gap_context(&set)), steps(false, false, false));
+    }
+
+    #[test]
+    fn an_edit_picked_up_in_place_is_not_an_available_step() {
+        let set = set();
+        let mut old = song("s1");
+        old.verses[0] = Verse::simple("v1", &["stary"]);
+        let old_deck = compile_song(&old, &ItemId::from("i1"), None, SlideRules::default());
+        let program = Program { live: Some(Live::at(ItemId::from("i1"), old_deck, 0)), ..Program::default() };
+        assert_eq!(program.available_steps(&gap_context(&set)), steps(false, false, true));
+    }
+
+    #[test]
+    fn an_edit_picked_up_at_the_end_of_the_set_announces_no_step() {
+        // The live song (the last item) was edited: "next" would only pick up the edit in place,
+        // so the remote must say the set ends, not "→ 4 z 3".
+        let set = ServiceSet { items: vec![song_item("i1", "s1")], ..set() };
+        let mut old = song("s1");
+        old.verses[2] = Verse::simple("v2", &["stary"]);
+        let old_deck = compile_song(&old, &ItemId::from("i1"), None, SlideRules::default());
+        let mut program =
+            Program { live: Some(Live::at(ItemId::from("i1"), old_deck, 2)), ..Program::default() };
+        let continuing = Context { end_of_item: EndOfItem::Continue, ..gap_context(&set) };
+        assert_eq!(program.peek_next(&continuing), None);
+        assert_eq!(program.next_step(&continuing), NextStep::End);
+        // In the closing gap, too.
+        program.live.as_mut().unwrap().gap = true;
+        assert_eq!(program.next_step(&gap_context(&set)), NextStep::End);
+        // The step itself is still a reported change, so the refreshed deck is broadcast.
+        let outcome = program.execute(&Command::Next, Rev(0), &ClientId::from("c"), Rev(1), &continuing);
+        assert_eq!(outcome, Ok(Outcome::Changed));
     }
 
     #[test]

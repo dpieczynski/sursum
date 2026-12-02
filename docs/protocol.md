@@ -53,13 +53,13 @@ address it connected to. Example (pinned in `crates/sursum-server/src/identity.r
 
 The desktop program (ADR 0020) runs the server in the *local* access mode: it listens on loopback
 only (the server refuses to start otherwise), there is no PIN and no pairing, and every request is
-allowed. The development flag `--open-without-pin` (used by `just dev` and the tests) is the same
-mode on a device installation (with a screen). `/api/session` then says `"installation": "library"` (a device says `"screen"`; older
+allowed. `/api/session` then says `"installation": "library"` (a device says `"screen"`; older
 servers send nothing, which reads as `"screen"`), and the remote offers songs, the editor, sets
 for any church (a church chosen with `UseChurch` decides which sets are listed and whose new sets
 are; before one is chosen every set is listed), the library file and the backup download
 (restoring needs a service manager). The same mode is reachable as `sursum-server --library` for the
-browser tests.
+browser tests. The development flag `--open-without-pin` (used by `just dev` and the tests) uses
+the local access mode on a device installation (`"installation": "screen"`).
 
 Whole-device backups (ADR 0018): `GET /api/backup` streams a `.sursum-backup` file (ZIP:
 `manifest.json`, `sursum.db` without the PIN, the paired devices and the server's identity,
@@ -68,7 +68,8 @@ Whole-device backups (ADR 0018): `GET /api/backup` streams a `.sursum-backup` fi
 `restored { summary: BackupSummary { created_unix, build, songs, sets, pictures } }`, after which
 the server restarts and the next start puts the backup in place, or `refused { reason }` with
 `not_supervised`, `not_a_backup`, `newer_version`, `older_version` (made before ADR 0025;
-not converted), `too_large` or `failed` (nothing changed).
+not converted), `too_large`, `failed` (nothing changed) or `busy` (a system update is installing
+or on trial, or another restore is about to restart the server; asked at once, never queued).
 Updates (ADR 0019; the only kind since ADR 0022): `POST /api/system/update` (`X-Sursum-Upload`)
 takes a `.sursum-system` file and answers `InstallOutcome`: `installed { version }`, after which
 the device copies the database, writes the other slot and restarts into it on trial, or
@@ -121,20 +122,30 @@ Command = Next | Prev | NextItem | PrevItem                // relative: subject 
 
 ```text
 Welcome   { protocol, build_id }
-Screen    { state: ScreenState { rev, live?: { deck, slide_index, gap }, upcoming?: Deck, overlay,
-            transition_ms, layout: ScreenLayout, calibration?: ScreenProfile, logo? } }
+Screen    { state: ScreenState { rev, live?: LiveSlide, overlay, transition_ms,
+            layout: ScreenLayout, calibration?: ScreenProfile, logo? } }
 Remote    { state: RemoteState { rev, program: ScreenState, next?, active_set?: SetView, sets,
             can_undo, display_power, screen_profile, screen_connected,
-            next_step: "slide"|"gap"|"item"|"start"|"end", end_of_item: "gap"|"continue",
+            next_step: "slide"|"gap"|"item"|"start"|"end",
+            steps: { prev, prev_item, next_item }, end_of_item: "gap"|"continue",
             songs_to_review, church?, churches } }
 CmdResult { seq, outcome: Applied{rev} | Stale{rev} | Rejected{code} }
 Pong      { }
 
-Deck      { deck_id, fit_group, item_id, title, slides: [Slide { key, part, body }] }
+LiveSlide { deck, slide_index, gap, fit: TextFit }
+TextFit   { font_px, wrapped?: [[row]] }    // one size per deck; rows per slide only when even
+                                            // 36 px is too wide (ADR 0031)
+Deck      { deck_id, item_id, title, slides: [Slide { key, part, body }] }
 part      = section { section: { kind, number?, suffix?, label? }, piece }  // kind: verse, chorus,
           | page { number } | picture | pause           // bridge, pre_chorus, ending, intro, other
 body      = lyrics { lines } | text { title?, lines } | image { asset_id }
 ```
+
+`next_step` says what "next" does from here (`end`: nothing, so the button is off; `start`
+only when some item of the active set has something to show). `steps` says whether "previous",
+"previous item" and "next item" would change the screen; the server works both out by trying the
+command on a copy of the program, so the remote enables its buttons without knowing the set's
+order (hard rule 1), also at a removed live item and over items with nothing to show.
 
 `Slide.part` says which part of its item a slide shows, so the remote names tiles and the live
 position ("Zwrotka 2 (2)", "Slajd 3", "Obraz") without reading the slide key, which is an
@@ -146,8 +157,12 @@ carries it as `label`.
 `invalid_profile`, `display_unreachable`, `display_busy`, `display_auth_failed`, `set_on_screen`,
 `invalid_date`, `storage_failed` (the change could not be stored, so nothing changed);
 the remote words them in Polish. There is no `Notice` message and no server or client time in
-the handshake. How text looks (font, colour, size range) is not on the wire: it is one fixed style
-in `sursum-slide` (`theme.rs`).
+the handshake. How text looks (font, colour) is not on the wire: it is one fixed style in
+`sursum-slide` (`theme.rs`). How big it is, is: the server measures each deck with the bundled
+font and sends `fit` with every `LiveSlide` (and with the editor's `DraftPreview`, which also
+carries the `layout` it was fitted for), for the screen's content rectangle; previews draw the
+same stage scaled and use it unchanged. Renderers never measure text (ADR 0031). The line height (`LINE_HEIGHT_PERMILLE`) is a shared constant in
+`sursum-protocol`.
 
 **Changing the snapshot types** (removing a field, or adding one without `#[serde(default)]`)
 raises `PROTOCOL_VERSION`: a screen page from the previous build cannot read the new snapshots,
@@ -158,7 +173,8 @@ restart after the update (a system update or a reboot does it). Removed on
 2026-11-19: `ScreenState.theme`, `RemoteState.sections`, `ClientMsg::Log`; on 2026-11-20:
 `Deck.background` and the image `fit` (pictures are always whole, on black); on 2026-11-25:
 `Slide.label` (a section code the remote had to parse) became `Slide.part`, with
-`PROTOCOL_VERSION` 2.
+`PROTOCOL_VERSION` 2; on 2026-12-02: `ScreenState.upcoming` and `Deck.fit_group` (browsers no
+longer fit text), and `LiveSlide.fit` added, with `PROTOCOL_VERSION` 3.
 
 ## Snapshots, not patches
 
@@ -243,6 +259,9 @@ top. The remote reloads at once in both cases.
   Not in it (server only): DB rows, parser AST, the internal `Program`, any logic.
 - The crate depends only on `serde` so it compiles for `wasm32-unknown-unknown` without tokio or
   `getrandom`; CI builds it for both targets.
-- `insta` JSON snapshots of every message guard the wire format: after an update, a screen may
-  still run old code until it reloads, so field renames must be deliberate.
+- `insta` JSON snapshots of every message, every `Command` and `CmdOutcome` variant, both
+  snapshots, the REST DTOs and every value of the codes the remote words guard the wire format
+  (`crates/sursum-protocol/tests/wire.rs`; a new `Command` variant fails a test there until it
+  has a sample): after an update, a screen may still run old code until it reloads, so field
+  renames must be deliberate.
 - The pseudo-code above is abridged; the Rust structs are authoritative.

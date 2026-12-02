@@ -47,4 +47,7 @@ pub enum RestoreRefusal {
     TooLarge,
     /// Writing failed (e.g. a full disk); the device keeps its current data.
     Failed,
+    /// A system update is installing or on trial, or another restore is about to restart the
+    /// server: restoring now would race that restart (or be undone by a rollback). Try later.
+    Busy,
 }

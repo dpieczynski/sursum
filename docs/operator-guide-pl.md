@@ -31,7 +31,7 @@ kafelka zwrotki od razu pokazuje ją wiernym. W zakładce Zestaw nic nie trafia 
      tego** przy zestawie z listy albo **Nowy zestaw z tego** nad listą pozycji tworzy kopię z
      tymi samymi pozycjami, np. na następną niedzielę: wpisz nową datę i zmień, co trzeba;
      oryginał zostaje bez zmian. **Zmień nazwę** poprawia nazwę i datę bieżącego zestawu.
-     **Usuń zestaw** trzeba przytrzymać; zaraz potem
+     **Usuń** przy zestawie trzeba przytrzymać; zaraz potem
      można go przywrócić przyciskiem **Cofnij** w dymku na dole. Nie da się usunąć zestawu, którego
      pozycja jest właśnie na ekranie.
    - W polu wyszukiwania wpisz numer, początek tytułu albo kilka słów z tekstu. Polskie znaki nie
@@ -98,7 +98,7 @@ lewą stronę.
 
 Pedał (Bluetooth) albo pilot do prezentacji działa od razu: zwykle wysyła klawisze „Page Down /
 Page Up”, które znaczą **Dalej** i **Wstecz**. Jeśli Twój pedał wysyła coś innego, otwórz
-**Ustawienia → Pedał i klawisze**, dotknij **Naucz** przy wybranej akcji i naciśnij pedał
+**Ustawienia → To urządzenie → Pedał i klawisze**, dotknij **Naucz** przy wybranej akcji i naciśnij pedał
 (klawisz Esc przerywa naukę).
 Ustawienie zapamiętuje to jedno urządzenie. Przytrzymanie pedału nie przewija wielu slajdów naraz.
 
@@ -125,7 +125,8 @@ Ref.
 
 - Zwrotki oddziela pusta linia; numer na początku („1.”) można pominąć.
 - Refren zaczyna się od „Ref.”. Samo „Ref.” w osobnym akapicie powtarza refren w tym miejscu.
-- „||” na końcu linii zaczyna nowy slajd; za długa zwrotka i tak podzieli się sama.
+- „||” na końcu linii zaczyna nowy slajd. Za długa zwrotka podzieli się sama; linia „---”
+  wskazuje, gdzie najlepiej.
 - Przyciski **+ Zwrotka**, **+ Refren**, **+ Most**, **Nowy slajd** wstawiają to w miejscu kursora.
 - Obok widać slajdy dokładnie tak, jak pojawią się na ekranie.
 - **Zapisz** zapisuje pieśń; **Zapisz i pokaż na ekranie** od razu ją wyświetla. Zamknięcie z
@@ -161,7 +162,9 @@ Chcesz w domu poprawiać pieśni albo zestawy, które są już w kościele? Najp
 na pilocie w kościele i **Wczytaj plik** w programie w domu; wtedy masz w domu to samo co w
 kościele.
 
-Pieśni w domu leżą w folderze `%LOCALAPPDATA%\sursum` (na Linuksie `~/.local/share/sursum`).
+Pieśni w domu leżą w folderze `Sursum` w folderze użytkownika (`%USERPROFILE%\Sursum`, np.
+`C:\Users\Jan\Sursum`; na Linuksie `~/.local/share/sursum`) i zostają tam także po
+odinstalowaniu programu.
 Program może być uruchomiony tylko raz; jeśli drugie okno mówi „Sursum jest już uruchomiony”,
 poszukaj pierwszego okna na pasku zadań. Gdy coś nie działa, przyda się plik `sursum.log` z
 tego folderu.

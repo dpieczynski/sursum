@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
-use sursum_protocol::{BackupSummary, RestoreRefusal};
+use sursum_protocol::{AssetId, BackupSummary, RestoreRefusal};
 
 use crate::db::{DATABASE_FILE, Database, Unreadable};
 use crate::durable::sync_dir;
@@ -151,9 +151,14 @@ pub fn create(data_dir: &Path, out: impl Write + Seek) -> anyhow::Result<BackupS
 }
 
 /// Checks the backup in `upload` and stages it for the next start. Pictures are added to the
-/// store right away (they are kept by content hash, so this changes nothing that is shown);
-/// everything else waits for the restart.
-pub fn stage(data_dir: &Path, upload: &std::fs::File) -> Result<BackupSummary, RestoreError> {
+/// store right away (they are kept by content hash, so this changes nothing that is shown) and
+/// count as fresh `uploads`, so a picture clean-up before the restart, which only knows the
+/// current database, does not take them; everything else waits for the restart.
+pub fn stage(
+    data_dir: &Path,
+    upload: &std::fs::File,
+    uploads: &crate::assets::RecentUploads,
+) -> Result<BackupSummary, RestoreError> {
     let not_a_backup = |error: &dyn std::fmt::Display| RestoreError::NotABackup(error.to_string());
     let failed = |error: std::io::Error| RestoreError::Failed(error.into());
     let mut archive = zip::ZipArchive::new(upload).map_err(|error| not_a_backup(&error))?;
@@ -195,7 +200,7 @@ pub fn stage(data_dir: &Path, upload: &std::fs::File) -> Result<BackupSummary, R
         }
     };
 
-    let pictures = match restore_pictures(data_dir, &mut archive) {
+    let pictures = match restore_pictures(data_dir, &mut archive, uploads) {
         Ok(pictures) => pictures,
         Err(error) => {
             let _ = std::fs::remove_dir_all(&staged);
@@ -213,25 +218,28 @@ pub fn stage(data_dir: &Path, upload: &std::fs::File) -> Result<BackupSummary, R
     })
 }
 
-/// Adds the backup's pictures to the store; a picture whose bytes do not match its name is
-/// skipped (the store names pictures by their hash).
+/// Adds the backup's pictures to the store, each recorded as fresh in `uploads` before it is
+/// stored (also one the store has already); a picture whose bytes do not match its name is
+/// skipped before anything is written or recorded (the store names pictures by their hash).
 fn restore_pictures(
     data_dir: &Path,
     archive: &mut zip::ZipArchive<&std::fs::File>,
+    uploads: &crate::assets::RecentUploads,
 ) -> Result<u32, RestoreError> {
     let mut restored = 0;
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|error| RestoreError::NotABackup(error.to_string()))?;
         let Ok(name) = entry.name() else { continue };
-        let Some(id) = name.strip_prefix(ASSETS_PREFIX).map(str::to_owned) else { continue };
+        let Some(id) = name.strip_prefix(ASSETS_PREFIX).map(AssetId::from) else { continue };
         let limit = crate::assets::MAX_ASSET_BYTES as u64;
         let Ok(bytes) = crate::limits::read_capped(entry, limit, "a picture") else {
             tracing::warn!(%id, "skipping a picture larger than any upload");
             continue;
         };
-        match crate::assets::store(data_dir, &bytes) {
-            Ok(stored) if stored.as_str() == id => restored += 1,
-            Ok(_) | Err(crate::assets::AssetError::UnsupportedType | crate::assets::AssetError::TooLarge) => {
+        use crate::assets::AssetError;
+        match crate::assets::receive_as(data_dir, &id, &bytes, uploads) {
+            Ok(()) => restored += 1,
+            Err(AssetError::WrongId | AssetError::UnsupportedType | AssetError::TooLarge) => {
                 tracing::warn!(%id, "skipping a picture that does not match its name");
             }
             Err(error) => return Err(RestoreError::Failed(error.into())),
@@ -400,7 +408,7 @@ mod tests {
         let new_device = device(new.path(), "new-pin", "new-token", &["Gamma"]);
         let new_identity = crate::identity::load_or_create(&new_device).unwrap();
         drop(new_device);
-        let summary = stage(new.path(), &backup).unwrap();
+        let summary = stage(new.path(), &backup, &fresh_for_ten_minutes()).unwrap();
         assert_eq!((summary.songs, summary.pictures), (2, 1));
         assert_eq!(crate::assets::list(new.path()).unwrap().len(), 1, "pictures are added at once");
         assert_eq!(
@@ -431,13 +439,43 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_picture_filed_under_another_id_is_skipped_before_it_is_written() {
+        let old = tempfile::tempdir().unwrap();
+        drop(device(old.path(), "old-pin", "old-token", &["Alfa"]));
+        let mut backup = backup_of(old.path());
+        // The same backup with one more entry: a picture under a name its bytes do not give.
+        let mut forged = tempfile::tempfile().unwrap();
+        let mut original = zip::ZipArchive::new(&mut backup).unwrap();
+        let mut zip = zip::ZipWriter::new(&mut forged);
+        for index in 0..original.len() {
+            zip.raw_copy_file(original.by_index(index).unwrap()).unwrap();
+        }
+        let wrong = format!("{ASSETS_PREFIX}{}.png", "a".repeat(64));
+        zip.start_file(wrong, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(PNG).unwrap();
+        zip.finish().unwrap();
+        forged.rewind().unwrap();
+
+        let new = tempfile::tempdir().unwrap();
+        drop(device(new.path(), "new-pin", "new-token", &["Gamma"]));
+        let uploads = fresh_for_ten_minutes();
+        let summary = stage(new.path(), &forged, &uploads).unwrap();
+        assert_eq!((summary.songs, summary.pictures), (1, 0));
+        let forged_id = AssetId(format!("{}.png", "a".repeat(64)));
+        assert!(!uploads.is_fresh(&forged_id, std::time::Instant::now()), "nor recorded as fresh");
+        assert!(crate::assets::list(new.path()).unwrap().is_empty());
+        let leftovers = std::fs::read_dir(new.path().join("assets")).map_or(0, |entries| entries.count());
+        assert_eq!(leftovers, 0, "not even a temporary file");
+    }
+
+    #[test]
     fn a_backup_is_restored_over_a_damaged_database() {
         let old = tempfile::tempdir().unwrap();
         drop(device(old.path(), "old-pin", "old-token", &["Alfa"]));
         let backup = backup_of(old.path());
         let new = tempfile::tempdir().unwrap();
         drop(device(new.path(), "new-pin", "new-token", &["Gamma"]));
-        stage(new.path(), &backup).unwrap();
+        stage(new.path(), &backup, &fresh_for_ten_minutes()).unwrap();
         // The card damaged the database before the restart that applies the backup.
         std::fs::write(new.path().join(DATABASE_FILE), vec![0x5a; 8192]).unwrap();
         let _ = std::fs::remove_file(new.path().join(format!("{DATABASE_FILE}-wal")));
@@ -452,6 +490,33 @@ mod tests {
         );
     }
 
+    fn fresh_for_ten_minutes() -> crate::assets::RecentUploads {
+        crate::assets::RecentUploads::new(crate::assets::FRESH_UPLOAD)
+    }
+
+    /// Until the restart only the current database is live, and a picture clean-up checks against
+    /// it: the backup's pictures, new and already stored, must count as fresh uploads meanwhile.
+    #[test]
+    fn restored_pictures_count_as_fresh_uploads_until_the_restart() {
+        let old = tempfile::tempdir().unwrap();
+        drop(device(old.path(), "old-pin", "old-token", &["Alfa"]));
+        let present = crate::assets::store(old.path(), PNG).unwrap();
+        let added = crate::assets::store(old.path(), b"\x89PNG\r\n\x1a\nonly in the backup").unwrap();
+        let backup = backup_of(old.path());
+
+        let new = tempfile::tempdir().unwrap();
+        drop(device(new.path(), "new-pin", "new-token", &["Gamma"]));
+        crate::assets::store(new.path(), PNG).unwrap();
+        let uploads = fresh_for_ten_minutes();
+        stage(new.path(), &backup, &uploads).unwrap();
+        let now = std::time::Instant::now();
+        assert!(uploads.is_fresh(&present, now) && uploads.is_fresh(&added, now));
+        let in_use = Database::open(new.path()).unwrap().load_sets().unwrap();
+        assert!(in_use.is_empty(), "the current database uses neither");
+        let keep = |id: &AssetId| uploads.is_fresh(id, std::time::Instant::now());
+        assert_eq!(crate::assets::remove_unused(new.path(), keep, false).unwrap().pictures, 0);
+    }
+
     #[test]
     fn foreign_files_and_newer_backups_are_refused_and_change_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -459,7 +524,10 @@ mod tests {
         let mut junk = tempfile::tempfile().unwrap();
         junk.write_all(b"not a zip").unwrap();
         junk.rewind().unwrap();
-        assert!(matches!(stage(dir.path(), &junk), Err(RestoreError::NotABackup(_))));
+        assert!(matches!(
+            stage(dir.path(), &junk, &fresh_for_ten_minutes()),
+            Err(RestoreError::NotABackup(_))
+        ));
 
         let mut newer = tempfile::tempfile().unwrap();
         let mut zip = zip::ZipWriter::new(&mut newer);
@@ -467,7 +535,10 @@ mod tests {
         zip.write_all(br#"{"format": 99, "created_unix": 0, "build": "9.9.9"}"#).unwrap();
         zip.finish().unwrap();
         newer.rewind().unwrap();
-        assert!(matches!(stage(dir.path(), &newer), Err(RestoreError::NewerVersion)));
+        assert!(matches!(
+            stage(dir.path(), &newer, &fresh_for_ten_minutes()),
+            Err(RestoreError::NewerVersion)
+        ));
 
         let mut not_sursum = tempfile::tempfile().unwrap();
         let other = tempfile::NamedTempFile::new().unwrap();
@@ -479,7 +550,10 @@ mod tests {
         zip.write_all(&std::fs::read(other.path()).unwrap()).unwrap();
         zip.finish().unwrap();
         not_sursum.rewind().unwrap();
-        assert!(matches!(stage(dir.path(), &not_sursum), Err(RestoreError::NotABackup(_))));
+        assert!(matches!(
+            stage(dir.path(), &not_sursum, &fresh_for_ten_minutes()),
+            Err(RestoreError::NotABackup(_))
+        ));
 
         assert!(!dir.path().join(STAGED_DIR).exists());
         assert!(!apply_staged(dir.path()).unwrap());

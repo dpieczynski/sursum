@@ -29,6 +29,8 @@ const PING_INTERVAL_MS: u32 = 5_000;
 const SILENCE_LIMIT_MS: f64 = 15_000.0;
 const CONNECT_LIMIT_MS: f64 = 10_000.0;
 const BACKOFF_START_MS: u32 = 250;
+/// With the jitter below, this bounds a screen's reconnect; the server's screen guard grace
+/// (`LONGEST_RECONNECT` in `sursum-server/src/screen_guard.rs`) is sized from it.
 const BACKOFF_MAX_MS: u32 = 5_000;
 
 /// Connection state, for a status indicator in the remote.
@@ -212,7 +214,9 @@ pub fn backoff_ms(failed_attempts: u32) -> u32 {
 fn heartbeat(weak: &Weak<Inner>) {
     let Some(inner) = weak.upgrade() else { return };
     let now = now_ms();
-    match inner.status.get_untracked() {
+    // The status signal belongs to the component that connected; once it is gone, so is the job.
+    let Some(status) = inner.status.try_get_untracked() else { return };
+    match status {
         // The link is dead without a close event: open a new socket now (the old one is
         // detached and closed), so the status never claims a connection that is gone.
         Status::Connected if now - inner.last_heard_ms.get() > SILENCE_LIMIT_MS => open(&inner),
@@ -260,8 +264,13 @@ fn client_id() -> ClientId {
     ClientId(id)
 }
 
+/// Milliseconds on a monotonic clock, for the silence and connect limits. Not the wall clock: the
+/// device has no real-time clock and no time server, so its date can jump (by years, at once)
+/// and would make a live connection look silent or a hanging attempt look fresh.
 fn now_ms() -> f64 {
-    js_sys::Date::now()
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map_or_else(js_sys::Date::now, |performance| performance.now())
 }
 
 #[cfg(test)]

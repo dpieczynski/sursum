@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Remote tests: operating the screen from the remote page, and the preview matching the screen.
-//! The remote targets Blink browsers (Android Chrome, desktop Chromium/Edge), so these run on
-//! Chromium. Ignored by default: run them with `just e2e`.
+//! Remote tests: operating the screen from the remote page, and text drawn at the server's size
+//! fitting on the screen and in the preview (ADR 0031).
+//! The remote runs on Chromium, or on WebKitGTK with `SURSUM_E2E_REMOTE_BROWSER=webkitgtk`
+//! (ADR 0021). Ignored by default: run them with `just e2e`.
 
 use std::time::Duration;
 
@@ -12,8 +13,6 @@ use sursum_e2e::{
     wait_until, with_engine,
 };
 use thirtyfour::prelude::*;
-
-const PREVIEW_LIVE: &str = "[data-testid=preview-live] [data-font-px]";
 
 /// The screen uses the engine under test; the remote uses its own (`Browser::for_remote`).
 fn screen_engine() -> Browser {
@@ -55,62 +54,310 @@ async fn buttons_on_the_remote_drive_the_screen() -> anyhow::Result<()> {
     .await
 }
 
+/// Waits until the remote's "next" can be pressed: connected and with its first snapshot (the
+/// connection status can come first, and a disabled button ignores a click).
+async fn ready_to_press_next(remote: &WebDriver) -> anyhow::Result<()> {
+    let script =
+        "const next = document.querySelector('[data-testid=next]'); return !!next && !next.disabled;";
+    wait_until(Duration::from_secs(10), || async {
+        remote.execute(script, Vec::new()).await.is_ok_and(|ready| ready.json().as_bool() == Some(true))
+    })
+    .await
+    .context("the remote's next button never became enabled")
+}
+
+/// Blocks the page's only thread and asks the test, with synchronous requests to the port in
+/// `arguments[0]`, whether to go on; the first request tells the test the page is frozen. Once
+/// the test says "go", presses "next" before the page could read anything that arrived
+/// meanwhile, so the press carries the revision from before. Returns "pressed", or "disabled"
+/// if the button could not be pressed.
+const PRESS_NEXT_WHEN_TOLD: &str = "
+    const [port] = arguments;
+    const ask = () => {
+        const request = new XMLHttpRequest();
+        request.open('GET', `http://127.0.0.1:${port}/`, false);
+        request.send();
+        return request.responseText;
+    };
+    while (ask() !== 'go') {
+        const until = performance.now() + 20;
+        while (performance.now() < until) {}
+    }
+    const next = document.querySelector('[data-testid=next]');
+    const enabled = !next.disabled;
+    next.click();
+    return enabled ? 'pressed' : 'disabled';";
+
+/// Answers the frozen page (see `PRESS_NEXT_WHEN_TOLD`): reports its first request on `frozen`,
+/// and answers "wait" until `go` turns true, then "go".
+async fn freeze_control(
+    listener: tokio::net::TcpListener,
+    frozen: tokio::sync::oneshot::Sender<()>,
+    go: tokio::sync::watch::Receiver<bool>,
+) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut frozen = Some(frozen);
+    while let Ok((mut stream, _)) = listener.accept().await {
+        let mut request = [0_u8; 1024];
+        let _ = stream.read(&mut request).await;
+        if let Some(frozen) = frozen.take() {
+            let _ = frozen.send(());
+        }
+        let body = if *go.borrow() { "go" } else { "wait" };
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(answer.as_bytes()).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
-async fn preview_on_the_remote_matches_the_screen() -> anyhow::Result<()> {
+async fn a_stale_next_from_a_second_remote_is_refused_and_the_screen_advances_once() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    let zone = sursum_e2e::profile_with_zone(48, sursum_protocol::Rect::new(1500, 0, 420, 1080));
-    server.remote("calibration").await?.command(zone).await?;
+    server.remote("setup").await?.command(sursum_protocol::Command::GoToItemNumber { number: 1 }).await?;
     with_engine(screen_engine(), 1920, 1080, async |screen| {
         screen.goto(server.url("/screen/")).await?;
-        with_engine(Browser::for_remote(), 1280, 800, async |remote| {
-            remote.goto(server.url("/remote/")).await?;
-            let mut control = server.remote("organist").await?;
-            // Walk through the second song (verses of different lengths) and compare each slide.
-            control.command(sursum_protocol::Command::GoToItemNumber { number: 2 }).await?;
-            wait_for_slide(screen, "v1#").await?;
-            for _ in 0..4 {
-                let key = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
-                let screen_size = attribute(screen, SCREEN_ROOT, "data-font-px").await;
-                let screen_lines = visible_line_count(screen).await?;
-                let wait = wait_until(Duration::from_secs(5), || async {
-                    attribute(remote, PREVIEW_LIVE, "data-font-px").await == screen_size
-                        && attribute(remote, PREVIEW_LIVE, "data-line-count").await
-                            == screen_lines.to_string()
-                })
-                .await;
-                if wait.is_err() {
-                    let remote_size = attribute(remote, PREVIEW_LIVE, "data-font-px").await;
-                    let remote_lines = attribute(remote, PREVIEW_LIVE, "data-line-count").await;
-                    anyhow::bail!(
-                        "preview differs from the screen on slide {key}: screen {screen_size} px, \
-                         {screen_lines} lines; preview {remote_size} px, {remote_lines} lines"
-                    );
-                }
-                control.command(sursum_protocol::Command::Next).await?;
-                wait_until(Duration::from_secs(5), || async {
-                    attribute(screen, SCREEN_ROOT, "data-slide-key").await != key
-                })
-                .await?;
-            }
-            Ok(())
+        wait_for_slide(screen, "v1#").await?;
+        let first = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        // Two operators: the first on Chromium, the second on the remote engine under test (WebKit's
+        // drivers allow one session at a time).
+        with_engine(Browser::Chromium, 1280, 800, async |first_remote| {
+            with_engine(Browser::for_remote(), 1280, 800, async |second_remote| {
+                first_remote.goto(server.url("/remote/")).await?;
+                second_remote.goto(server.url("/remote/")).await?;
+                ready_to_press_next(first_remote).await?;
+                ready_to_press_next(second_remote).await?;
+                // The second operator's page freezes; the first presses "next"; only once that
+                // reached the screen does the second press "next", having seen the slide from
+                // before.
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+                let port = listener.local_addr()?.port();
+                let (frozen_tx, frozen_rx) = tokio::sync::oneshot::channel();
+                let (go_tx, go_rx) = tokio::sync::watch::channel(false);
+                let control = tokio::spawn(freeze_control(listener, frozen_tx, go_rx));
+                let second_press = second_remote.execute(PRESS_NEXT_WHEN_TOLD, vec![serde_json::json!(port)]);
+                let first_press = async {
+                    let advanced = async {
+                        tokio::time::timeout(Duration::from_secs(10), frozen_rx)
+                            .await
+                            .context("the second remote never froze")??;
+                        first_remote.find(By::Css("[data-testid=next]")).await?.click().await?;
+                        wait_until(Duration::from_secs(5), || async {
+                            attribute(screen, SCREEN_ROOT, "data-slide-key").await != first
+                        })
+                        .await
+                        .context(
+                            "the first press did not reach the screen while the second remote was frozen",
+                        )?;
+                        // Read while the second remote is still frozen: the slide of the first press.
+                        anyhow::Ok(attribute(screen, SCREEN_ROOT, "data-slide-key").await)
+                    }
+                    .await;
+                    // Let the second remote go on in any case, so its script ends.
+                    let _ = go_tx.send(true);
+                    advanced
+                };
+                let (second_press, advanced) = tokio::join!(second_press, first_press);
+                control.abort();
+                let advanced = advanced?;
+                let second_press = second_press?.json().as_str().unwrap_or_default().to_owned();
+                anyhow::ensure!(second_press == "pressed", "the second remote's press: {second_press:?}");
+
+                // The toast means the second press was answered; by then a second step would
+                // have reached the screen.
+                let toast = second_remote.query(By::Css("[data-testid=toast]")).first().await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let now = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+                anyhow::ensure!(now == advanced, "the screen moved on from {advanced} to {now}");
+                let text = shown_text(&toast.context("the second remote showed no toast")?).await?;
+                anyhow::ensure!(text.contains("Już przełączone przez inny pilot"), "toast says {text:?}");
+                anyhow::ensure!(
+                    first_remote.find(By::Css("[data-testid=toast]")).await.is_err(),
+                    "the first remote, whose press went through, showed a toast"
+                );
+                Ok(())
+            })
+            .await
         })
         .await
     })
     .await
 }
 
-/// Number of text lines on the slide the screen shows (the opaque layer).
-async fn visible_line_count(driver: &WebDriver) -> anyhow::Result<u64> {
-    let count = driver
-        .execute(
-            "return [...document.querySelectorAll('.sursum-line')]
-                 .filter(line => line.closest('.sursum-measure') === null
-                     && getComputedStyle(line.closest('.sursum-layer')).opacity === '1').length;",
-            Vec::new(),
-        )
-        .await?;
-    Ok(count.json().as_u64().unwrap_or(0))
+/// Synthetic lyrics (no song texts, hard rule 5) whose lines are long enough for the width to
+/// decide the size: Polish letters (the font's latin-ext file), kerning pairs, digits, quotes.
+const WIDE_LYRICS: &str = "[V1]
+ Wiatr nad łąką niesie światło, ćma odlatuje w górę
+ AVA, Tytus i Wawrzyniec: „Łódź płynie”, rzekł Józef
+[V2]
+ ŻÓŁTA PIĘŚĆ, GĘŚ I JAŹŃ – ŁĄKA ŚWIĘTA, ŹRÓDŁO
+ krótko
+[V3]
+ Pójdźże, kiń tę chmurność w głąb flaszy; fi fl ffi 1234567890
+ Yo-yo, Wawa, Tęcza: AT, LT, PA, Te, Vo, We, Ya…
+[V4]
+ mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+ iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii";
+
+/// A line too long even for the smallest size: the server breaks it into rows.
+const LONG_LYRICS: &str = "[V1]
+ Bardzo długa linia syntetycznego tekstu, która nie zmieści się w jednym wierszu nawet przy najmniejszej czcionce, więc serwer dzieli ją na kilka wierszy w miejscach spacji i wysyła te wiersze do ekranu i do podglądów
+ a ta jest krótka";
+
+/// What one engine drew for the text box of the shown slide (layout pixels of the stage).
+#[derive(Debug, serde::Deserialize)]
+struct Drawn {
+    font_px: String,
+    /// Lato has loaded for every row. Before that a browser lays text out in a fallback font
+    /// (invisibly, `font-display: block`), whose widths are not the server's.
+    font_loaded: bool,
+    box_width: f64,
+    overflow: bool,
+    rows: Vec<String>,
+    widths: Vec<f64>,
+}
+
+/// Reads the drawn text box under `root` (the screen's visible layer or a remote preview): its
+/// width, whether it scrolls (overflow), and each row's text and drawn width. Widths are in the
+/// stage's own pixels: a preview's stage is scaled, so its sizes are divided by the scale.
+async fn drawn(driver: &WebDriver, root: &str) -> anyhow::Result<Option<Drawn>> {
+    let script = format!(
+        "const box = [...document.querySelectorAll({root:?})]
+             .map(layer => layer.querySelector('.sursum-lines')).find(box => box !== null);
+         if (!box) return null;
+         const scale = box.getBoundingClientRect().width / box.offsetWidth;
+         const lines = [...box.querySelectorAll('.sursum-line')];
+         const width = line => {{
+             const range = document.createRange();
+             range.selectNodeContents(line);
+             return range.getBoundingClientRect().width / scale;
+         }};
+         return {{
+             font_px: box.style.fontSize.replace('px', ''),
+             font_loaded: lines.every(line => document.fonts.check('700 16px \"Lato\"', line.textContent)),
+             box_width: box.offsetWidth,
+             overflow: box.scrollWidth > box.clientWidth || box.scrollHeight > box.clientHeight,
+             rows: lines.map(line => line.textContent),
+             widths: lines.map(width),
+         }};"
+    );
+    let value = driver.execute(&script, Vec::new()).await?.json().clone();
+    Ok(serde_json::from_value(value)?)
+}
+
+/// The rows the server wants drawn for the live slide, and their size.
+fn expected_rows(live: &sursum_protocol::LiveSlide) -> (u32, Vec<String>) {
+    let index = live.slide_index as usize;
+    let rows = match (&live.fit.wrapped, &live.deck.slides[index].body) {
+        (Some(wrapped), _) => wrapped[index].clone(),
+        (
+            None,
+            sursum_protocol::SlideBody::Lyrics { lines } | sursum_protocol::SlideBody::Text { lines, .. },
+        ) => lines.clone(),
+        (None, sursum_protocol::SlideBody::Image { .. }) => Vec::new(),
+    };
+    (live.fit.font_px, rows)
+}
+
+/// Waits until `root` in `driver` draws exactly `rows` at `font_px`, then checks that nothing
+/// overflows and that every row is as wide as the server measured it. Returns the largest
+/// drawn/measured width ratio.
+async fn check_drawn(
+    engine: &str,
+    driver: &WebDriver,
+    root: &str,
+    font_px: u32,
+    rows: &[String],
+    typeface: &sursum_core::fit::Typeface,
+) -> anyhow::Result<f64> {
+    // A remote on WebKitGTK takes a while to start its WebAssembly.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let (drawn, shown) = loop {
+        let drawn = drawn(driver, root).await.ok().flatten();
+        let shown = drawn.as_ref().is_some_and(|drawn| {
+            drawn.font_loaded && drawn.rows == rows && drawn.font_px == font_px.to_string()
+        });
+        if shown || tokio::time::Instant::now() > deadline {
+            break (drawn, shown);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let drawn = drawn.with_context(|| format!("{engine}: no text box"))?;
+    anyhow::ensure!(shown, "{engine} does not draw the server's rows at {font_px} px: {drawn:?}");
+    anyhow::ensure!(!drawn.overflow, "{engine}: text overflows at the server's size: {drawn:?}");
+    let mut largest: f64 = 0.0;
+    for (row, width) in drawn.rows.iter().zip(&drawn.widths) {
+        anyhow::ensure!(
+            *width <= drawn.box_width,
+            "{engine}: {row:?} is {width} px wide in a {} px box",
+            drawn.box_width
+        );
+        let measured = typeface.width_em(row) * f64::from(font_px);
+        if measured > 0.0 {
+            let ratio = width / measured;
+            anyhow::ensure!(
+                (ratio - 1.0).abs() <= DRAWN_TOLERANCE,
+                "{engine} draws {row:?} {width} px wide, the server measured {measured} px"
+            );
+            largest = largest.max(ratio);
+        }
+    }
+    Ok(largest)
+}
+
+/// How far a row drawn by an engine may differ from the server's measure (a share of its width).
+/// The server keeps [`sursum_core::fit::WIDTH_MARGIN_PERMILLE`] of the width free for this.
+const DRAWN_TOLERANCE: f64 = 0.005;
+
+#[tokio::test]
+#[ignore = "needs a WebDriver server (just e2e)"]
+async fn text_drawn_at_the_servers_size_fits_on_the_screen_and_in_the_preview() -> anyhow::Result<()> {
+    let typeface = sursum_server::typeface::load()?;
+    let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
+    let mut control = server.remote("organist").await?;
+    // A zone on the right: the text area is narrower than the stage, as next to a pillar.
+    let zone = sursum_e2e::profile_with_zone(48, sursum_protocol::Rect::new(1500, 0, 420, 1080));
+    control.command(zone).await?;
+    let wide = server.new_song("Szeroka", WIDE_LYRICS).await?;
+    let long = server.new_song("Długa", LONG_LYRICS).await?;
+    let screen_name = format!("{:?} (screen)", screen_engine());
+    let remote_name = format!("{:?} (preview)", Browser::for_remote());
+    with_engine(screen_engine(), 1920, 1080, async |screen| {
+        screen.goto(server.url("/screen/")).await?;
+        with_engine(Browser::for_remote(), 1280, 800, async |remote| {
+            remote.goto(server.url("/remote/")).await?;
+            let mut largest: f64 = 0.0;
+            for (song_id, broken) in [(wide, false), (long, true)] {
+                control.command(sursum_protocol::Command::ShowNow { song_id }).await?;
+                let first = control.state().await?.program.live.context("nothing live")?;
+                anyhow::ensure!(first.fit.wrapped.is_some() == broken, "rows broken: {:?}", first.fit);
+                let slides = first.deck.slides.len();
+                let mut live = first;
+                for slide_index in 0..slides {
+                    let slide_index = u32::try_from(slide_index)?;
+                    if slide_index > 0 {
+                        control.command(sursum_protocol::Command::GoToSlide { slide_index }).await?;
+                        live = control.state().await?.program.live.context("nothing live")?;
+                    }
+                    anyhow::ensure!(live.slide_index == slide_index, "slide {slide_index} is not live");
+                    let (font_px, rows) = expected_rows(&live);
+                    let visible = ".sursum-screen .sursum-content[style*='opacity: 1']";
+                    let on_screen = check_drawn(&screen_name, screen, visible, font_px, &rows, &typeface);
+                    largest = largest.max(on_screen.await?);
+                    let preview = "[data-testid=preview-live] .sursum-layer";
+                    largest = largest
+                        .max(check_drawn(&remote_name, remote, preview, font_px, &rows, &typeface).await?);
+                }
+            }
+            eprintln!("largest drawn/measured width: {largest:.5} ({screen_name}, {remote_name})");
+            Ok(())
+        })
+        .await
+    })
+    .await
 }
 
 #[tokio::test]
@@ -182,6 +429,51 @@ async fn new_song_typed_in_the_editor_goes_on_screen() -> anyhow::Result<()> {
     let found = reqwest_like_get(&server.url("/api/songs?q=wpisana%20z%20klawiatury")).await?;
     anyhow::ensure!(found.contains("Pieśń wpisana z klawiatury"), "the new song is not searchable: {found}");
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs a WebDriver server (just e2e)"]
+async fn the_editor_preview_follows_a_recalibration() -> anyhow::Result<()> {
+    let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
+    let mut calibration = server.remote("calibration").await?;
+    with_engine(Browser::for_remote(), 1280, 900, async |remote| {
+        remote.goto(server.url("/remote/")).await?;
+        remote.query(By::Css("[data-testid=tab-zestaw]")).first().await?.wait_until().clickable().await?;
+        open_tab(remote, "zestaw").await?;
+        let new_song = remote.query(By::Css("[data-testid=new-song]")).first().await?;
+        new_song.wait_until().clickable().await?;
+        new_song.click().await?;
+        let lyrics = remote.query(By::Css("[data-testid=editor-lyrics]")).first().await?;
+        lyrics.wait_until().displayed().await?;
+        lyrics.clear().await?;
+        // Long enough for the width to decide the size, short enough to stay above 36 px.
+        lyrics.send_keys(typed("[V1]\n Linia syntetyczna, która ustala rozmiar podglądu")).await?;
+        let preview = ".editor-slide [data-font-px]";
+        let size = |remote: &WebDriver| {
+            let remote = remote.clone();
+            async move { attribute(&remote, preview, "data-font-px").await.parse::<u32>().unwrap_or(0) }
+        };
+        wait_until(Duration::from_secs(10), || async { size(remote).await > 0 }).await?;
+        let wide = size(remote).await;
+
+        // Another remote calibrates: a pillar takes a third of the width. The open editor asks for
+        // its preview again and draws it at the new, smaller size, which fits the narrower area.
+        let zone = sursum_e2e::profile_with_zone(48, sursum_protocol::Rect::new(1300, 0, 620, 1080));
+        let outcome = calibration.command(zone).await?;
+        anyhow::ensure!(matches!(outcome, sursum_protocol::CmdOutcome::Applied { .. }), "{outcome:?}");
+        let shrunk = wait_until(Duration::from_secs(10), || async {
+            let now = size(remote).await;
+            now > 0 && now < wide
+        })
+        .await;
+        anyhow::ensure!(shrunk.is_ok(), "the editor preview kept {wide} px after the text area narrowed");
+        let script = "const box = document.querySelector('.editor-slide .sursum-lines');
+                      return !!box && box.scrollWidth <= box.clientWidth;";
+        let fits = remote.execute(script, Vec::new()).await?.json().as_bool() == Some(true);
+        anyhow::ensure!(fits, "the editor preview overflows its text area");
+        Ok(())
+    })
+    .await
 }
 
 /// A tiny HTTP GET for checks outside the browser.

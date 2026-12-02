@@ -125,7 +125,7 @@ fn store_in(
     let mut report = ImportReport { failed: count(library.failures.len()), ..ImportReport::default() };
     for (path, imported) in &library.songs {
         for warning in &imported.warnings {
-            push_problem(&mut report, song_problem(path, warning));
+            push_problem(&mut report, file_problem(path, warning));
         }
         match database.import_song(&imported.song)? {
             SongImport::Created => report.inserted += 1,
@@ -146,10 +146,13 @@ fn store_in(
             database.load_songs()?.into_iter().map(|song| (song.id.clone(), song)).collect();
         let finder = SongFinder::new(&songs);
         for imported in &library.sets {
+            let file = format!("Sets/{}", imported.file_name);
+            for warning in &imported.warnings {
+                push_problem(&mut report, file_problem(&file, warning));
+            }
             let (set, problems) = resolve_set(imported, &finder, church);
             for code in problems {
-                let file = format!("Sets/{}", imported.file_name);
-                push_problem(&mut report, ImportProblem { file, line: None, code });
+                push_problem(&mut report, ImportProblem { file: file.clone(), line: None, code });
             }
             database.save_set(&set)?;
             report.sets += 1;
@@ -281,8 +284,8 @@ fn push_problem(report: &mut ImportReport, problem: ImportProblem) {
     }
 }
 
-/// A warning about a song file, as the report carries it.
-fn song_problem(path: &str, warning: &Warning) -> ImportProblem {
+/// A warning about a song or set file, as the report carries it.
+fn file_problem(path: &str, warning: &Warning) -> ImportProblem {
     let code = match &warning.kind {
         WarningKind::LinesBeforeFirstSection => ImportProblemCode::LinesBeforeFirstSection,
         WarningKind::UnexpectedLineStart(character) => {
@@ -510,6 +513,24 @@ mod tests {
         let again = database.load_sets().unwrap();
         assert_eq!(again.len(), 1, "re-import replaces the set");
         assert_eq!(again[0].items, set.items, "with the same item ids");
+    }
+
+    #[test]
+    fn a_set_file_not_in_utf8_is_reported() {
+        let mut library = LibraryImport::default();
+        // "Środa" in windows-1250, with no encoding declared.
+        add_set_file(&mut library, "Środa", b"<set name=\"\x8Croda\"><slide_groups/></set>");
+        let mut database = Database::in_memory().unwrap();
+        let (report, sets) = store(&mut database, &library, None).unwrap();
+        assert_eq!(sets[0].name, "Środa");
+        assert_eq!(
+            report.problems,
+            [ImportProblem {
+                file: "Sets/Środa".into(),
+                line: None,
+                code: ImportProblemCode::AssumedWindows1250
+            }]
+        );
     }
 
     #[test]

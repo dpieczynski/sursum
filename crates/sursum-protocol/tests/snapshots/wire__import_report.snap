@@ -69,6 +69,89 @@ expression: report
       "code": {
         "kind": "storage_failed"
       }
+    },
+    {
+      "file": "Barka",
+      "line": 1,
+      "code": {
+        "kind": "lines_before_first_section"
+      }
+    },
+    {
+      "file": "Barka",
+      "line": null,
+      "code": {
+        "kind": "unknown_section_in_order",
+        "section": "V9"
+      }
+    },
+    {
+      "file": "Stara",
+      "line": null,
+      "code": {
+        "kind": "assumed_windows1250"
+      }
+    },
+    {
+      "file": "Stara",
+      "line": null,
+      "code": {
+        "kind": "invalid_bytes"
+      }
+    },
+    {
+      "file": "Stara",
+      "line": null,
+      "code": {
+        "kind": "repeated_element",
+        "element": "title"
+      }
+    },
+    {
+      "file": "Bez tytułu",
+      "line": null,
+      "code": {
+        "kind": "title_from_file_name"
+      }
+    },
+    {
+      "file": "Pusta",
+      "line": null,
+      "code": {
+        "kind": "no_lyrics"
+      }
+    },
+    {
+      "file": "notatka.txt",
+      "line": null,
+      "code": {
+        "kind": "not_open_song"
+      }
+    },
+    {
+      "file": "Zablokowana",
+      "line": null,
+      "code": {
+        "kind": "unreadable",
+        "detail": "permission denied"
+      }
+    },
+    {
+      "file": "Sets/Niedziela",
+      "line": null,
+      "code": {
+        "kind": "empty_group",
+        "group": "Pusta"
+      }
+    },
+    {
+      "file": "Sets/Niedziela",
+      "line": null,
+      "code": {
+        "kind": "unknown_section_in_set_order",
+        "song": "Barka",
+        "section": "V9"
+      }
     }
   ]
 }

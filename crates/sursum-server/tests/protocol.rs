@@ -150,6 +150,48 @@ async fn restart_in_the_same_boot_restores_everything() {
     server.stop().await.unwrap();
 }
 
+/// Switching the active set while a slide of the old set stays live (ADR 0005) must not lose
+/// the position: the record names the set that holds the live item, not the active set.
+#[tokio::test]
+async fn the_position_survives_a_restart_after_the_set_was_switched() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path(), "boot-1").await;
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    command(&mut remote, 1, Rev(u32::MAX), Command::GoToItemNumber { number: 1 }).await;
+    let new_set = Command::NewSet { name: "Następna".into(), date: None };
+    assert!(matches!(command(&mut remote, 2, Rev(0), new_set).await, CmdOutcome::Applied { .. }));
+    // A program change after the switch stores the position again.
+    command(&mut remote, 3, Rev(u32::MAX), Command::Next).await;
+    drop(remote);
+    server.stop().await.unwrap();
+
+    let server = start(dir.path(), "boot-1").await;
+    let mut screen = connect(&server, Role::Screen, "screen").await;
+    let live = next_screen_state(&mut screen).await.live.expect("the position came back");
+    assert!(live.deck.item_id.as_str().ends_with("-item-1") && live.slide_index == 1, "{live:?}");
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    let state = next_remote_state(&mut remote).await;
+    let active = state.active_set.unwrap().set_id;
+    let holding = state.sets.iter().find(|set| set.set_id != active).unwrap().set_id.clone();
+    drop((screen, remote));
+    server.stop().await.unwrap();
+
+    // The record names the set holding the live item. One that names another set (the active
+    // one) still finds the item in its own set.
+    {
+        let database = sursum_server::db::Database::open(dir.path()).unwrap();
+        let record = database.load_runtime().unwrap().unwrap();
+        assert_eq!(record.program.set_id.as_ref(), Some(&holding));
+        let program = sursum_server::db::SavedProgram { set_id: Some(active), ..record.program };
+        database.save_runtime(&program, record.boot_id.as_deref()).unwrap();
+    }
+    let server = start(dir.path(), "boot-1").await;
+    let mut screen = connect(&server, Role::Screen, "screen").await;
+    let live = next_screen_state(&mut screen).await.live.expect("found in the set holding it");
+    assert!(live.deck.item_id.as_str().ends_with("-item-1") && live.slide_index == 1, "{live:?}");
+    server.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn reboot_restores_the_position_under_the_logo() {
     let dir = tempfile::tempdir().unwrap();
@@ -328,14 +370,16 @@ async fn show_now_goes_to_a_song_already_in_the_set_or_inserts_it_after_the_live
     let outcome = command(&mut remote, 3, Rev(0), Command::ShowNow { song_id: refrain.clone() }).await;
     assert!(matches!(outcome, CmdOutcome::Applied { .. }), "{outcome:?}");
     let state = last_remote_state(&mut observer).await;
+    let demo_items: Vec<sursum_protocol::ItemId> =
+        state.active_set.as_ref().unwrap().items.iter().map(|item| item.item_id.clone()).collect();
     let live = state.program.live.as_ref().unwrap();
-    assert_eq!(live.deck.item_id.as_str(), "demo-item-2", "the song in the set, no duplicate");
+    assert_eq!(live.deck.item_id, demo_items[1], "the song in the set, no duplicate");
     assert_eq!(state.active_set.as_ref().unwrap().items.len(), 3);
     assert_eq!(state.program.overlay, Overlay::None, "showing a song lifts black");
 
     // Not in the set any more: inserted right after the live item.
     command(&mut remote, 4, Rev(u32::MAX), Command::GoToItemNumber { number: 1 }).await;
-    let item_2 = sursum_protocol::ItemId::from("demo-item-2");
+    let item_2 = demo_items[1].clone();
     command(&mut remote, 5, Rev(0), Command::RemoveItem { item_id: item_2 }).await;
     command(&mut remote, 6, Rev(0), Command::ShowNow { song_id: refrain.clone() }).await;
     let outcome = command(&mut remote, 7, Rev(0), Command::AddSong { song_id: refrain }).await;
@@ -347,13 +391,31 @@ async fn show_now_goes_to_a_song_already_in_the_set_or_inserts_it_after_the_live
     let items: Vec<&str> =
         state.active_set.as_ref().unwrap().items.iter().map(|item| item.item_id.as_str()).collect();
     assert_eq!(items.len(), 4);
-    assert_eq!((items[0], items[2]), ("demo-item-1", "demo-item-3"));
+    assert_eq!((items[0], items[2]), (demo_items[0].as_str(), demo_items[2].as_str()));
     assert!(items[1].starts_with("item-") && items[3].starts_with("item-"));
     let live = state.program.live.unwrap();
     assert_eq!((live.deck.item_id.as_str(), live.slide_index), (items[1], 0));
     let view = &state.active_set.as_ref().unwrap().items[1];
     assert_eq!(view.song_id.as_ref().map(|id| id.as_str()), Some("demo-synthetic-refrain"));
     server.stop().await.unwrap();
+}
+
+/// The first remote state that satisfies `wanted`, skipping older ones. Snapshots that were
+/// already on the way count as older: e.g. the display power task reports its state shortly
+/// after the server starts, so under load that snapshot can arrive after a test's own action.
+async fn remote_state_where(
+    socket: &mut Socket,
+    wanted: impl Fn(&sursum_protocol::RemoteState) -> bool,
+) -> sursum_protocol::RemoteState {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = tokio::time::timeout_at(deadline, next_remote_state(socket))
+            .await
+            .expect("no remote state as wanted arrived");
+        if wanted(&state) {
+            return state;
+        }
+    }
 }
 
 /// The newest remote state that arrived (waits for at least one).
@@ -472,7 +534,8 @@ async fn zip_upload_imports_songs_and_sets_into_the_running_library() {
     )
     .unwrap();
     assert_eq!((report.inserted, report.failed, report.sets), (2, 1, 1), "{report:?}");
-    let state = next_remote_state(&mut remote).await;
+    // Waits for the snapshot after the import, not one that was already on the way.
+    let state = remote_state_where(&mut remote, |state| state.sets.len() > 1).await;
     assert!(
         state.sets.iter().any(|set| set.name == "Syntetyczna niedziela" && set.items == 3),
         "{:?}",
@@ -490,6 +553,7 @@ async fn set_edits_persist_never_change_the_screen_and_removal_can_be_undone() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path(), "boot-1").await;
     let mut remote = connect(&server, Role::Remote, "organist").await;
+    let third_item = next_remote_state(&mut remote).await.active_set.unwrap().items[2].item_id.clone();
     let mut screen = connect(&server, Role::Screen, "screen").await;
     next_screen_state(&mut screen).await;
     command(&mut remote, 1, Rev(u32::MAX), Command::GoToItemNumber { number: 2 }).await;
@@ -499,7 +563,7 @@ async fn set_edits_persist_never_change_the_screen_and_removal_can_be_undone() {
     let live_item = shown.deck.item_id.clone();
     for (seq, cmd) in [
         Command::RemoveItem { item_id: live_item.clone() },
-        Command::MoveItem { item_id: sursum_protocol::ItemId::from("demo-item-3"), to_index: 0 },
+        Command::MoveItem { item_id: third_item, to_index: 0 },
         Command::AddText { title: "Ogłoszenia".into(), text: "Strona pierwsza\n\nStrona druga".into() },
     ]
     .into_iter()
@@ -542,12 +606,18 @@ async fn set_edits_persist_never_change_the_screen_and_removal_can_be_undone() {
 
 /// A raw HTTP request; returns the whole response (status line, headers, body).
 async fn http_raw(server: &RunningServer, request: &str) -> String {
+    http_raw_bytes(server, request.as_bytes()).await
+}
+
+/// Sends a request as raw bytes (to send header values that are not text); a body that is not
+/// text comes back with replacement characters.
+async fn http_raw_bytes(server: &RunningServer, request: &[u8]) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = TcpStream::connect(server.addr).await.unwrap();
-    stream.write_all(request.as_bytes()).await.unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await.unwrap();
-    response
+    stream.write_all(request).await.unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    String::from_utf8_lossy(&response).into_owned()
 }
 
 async fn pair_with(server: &RunningServer, pin: &str) -> String {
@@ -1339,7 +1409,11 @@ async fn the_parish_logo_is_stored_and_reaches_the_screen_after_a_restart() {
 async fn removing_the_logo_turns_its_cover_black_and_undo_brings_back_only_that_logo() {
     use sursum_protocol::ErrorCode;
     let dir = tempfile::tempdir().unwrap();
-    let server = start(dir.path(), "boot-1").await;
+    let mut config = Config::with_data_dir(dir.path());
+    config.listen = "127.0.0.1:0".parse().unwrap();
+    config.access = sursum_server::auth::AccessMode::Local;
+    config.fresh_upload = Duration::ZERO;
+    let server = sursum_server::start(config, &FixedPlatform(Some("boot-1".to_owned()))).await.unwrap();
     let first = upload_picture(&server, b"synthetic logo to remove").await;
     let mut remote = connect(&server, Role::Remote, "admin").await;
     let mut screen = connect(&server, Role::Screen, "screen").await;
@@ -1361,8 +1435,8 @@ async fn removing_the_logo_turns_its_cover_black_and_undo_brings_back_only_that_
     }
     assert_eq!(remote_state.program.overlay, Overlay::Black);
 
-    // While undo can bring it back, the clean-up of unused pictures keeps it, however old.
-    age_picture(dir.path(), &first);
+    // While undo can bring it back, the clean-up of unused pictures keeps it, however old (this
+    // server counts no upload as fresh).
     assert_eq!(clean_up_pictures(&server).await.pictures, 0);
     assert!(sursum_server::assets::exists(dir.path(), &first));
     let undo = Command::UndoRemoveLogo;
@@ -1407,13 +1481,6 @@ async fn removing_the_logo_turns_its_cover_black_and_undo_brings_back_only_that_
     server.stop().await.unwrap();
 }
 
-/// Makes a picture older than the grace period that protects fresh uploads from the clean-up.
-fn age_picture(data_dir: &std::path::Path, id: &sursum_protocol::AssetId) {
-    let (path, _) = sursum_server::assets::locate(data_dir, id.as_str()).unwrap();
-    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
-    std::fs::File::options().write(true).open(path).unwrap().set_modified(an_hour_ago).unwrap();
-}
-
 /// Runs "Usuń nieużywane obrazy" for real.
 async fn clean_up_pictures(server: &RunningServer) -> sursum_protocol::PictureCleanup {
     use sursum_protocol::PictureCleanupRequest;
@@ -1451,6 +1518,14 @@ async fn foreign_pages_cannot_upload_and_foreign_host_names_are_refused() {
     )
     .await;
     assert!(rebound.starts_with("HTTP/1.1 421"), "{rebound}");
+    // A Host that is not plain ASCII is refused too, not taken for a missing one.
+    let mut non_ascii = b"GET /api/library/export HTTP/1.1\r\nHost: evil\xe9.example.com\r\n".to_vec();
+    non_ascii.extend_from_slice(b"Connection: close\r\n\r\n");
+    let refused = http_raw_bytes(&server, &non_ascii).await;
+    assert!(refused.starts_with("HTTP/1.1 421"), "{}", refused.lines().next().unwrap_or_default());
+    // Without Host (HTTP/1.0) the request still passes.
+    let old_client = http_raw(&server, "GET /healthz HTTP/1.0\r\n\r\n").await;
+    assert!(old_client.starts_with("HTTP/1.0 200") || old_client.starts_with("HTTP/1.1 200"), "{old_client}");
     server.stop().await.unwrap();
 }
 
@@ -1528,8 +1603,10 @@ async fn a_gap_follows_each_item_unless_turned_off_and_survives_a_restart() {
     command(&mut remote, 3, Rev(u32::MAX), Command::Next).await;
     let state = last_remote_state(&mut observer).await;
     let live = state.program.live.as_ref().unwrap();
-    assert!(live.gap && live.deck.item_id.as_str() == "demo-item-1", "{live:?}");
+    assert!(live.gap && live.deck.item_id.as_str().ends_with("-item-1"), "{live:?}");
     assert_eq!(state.next_step, NextStep::Item);
+    let steps = sursum_protocol::AvailableSteps { prev: true, prev_item: false, next_item: true };
+    assert_eq!(state.steps, steps, "the remote's buttons, decided by the server");
     assert_eq!(state.program.overlay, Overlay::None, "the gap is content, not black");
     drop((remote, observer));
     server.stop().await.unwrap();
@@ -1802,4 +1879,62 @@ async fn the_desktop_program_prepares_a_set_for_the_church_chosen_and_it_reaches
     for server in [tulce, gowarzewo, home] {
         server.stop().await.unwrap();
     }
+}
+
+/// A screen whose page hangs with its socket open stops reading: once the socket's buffers are
+/// full, the server's sends to it wait. The session must still end, so the screen guard sees the
+/// kiosk gone, instead of waiting on that send forever while its idle deadline goes unchecked.
+#[tokio::test]
+async fn a_screen_that_stops_reading_counts_as_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path(), "boot-1").await;
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    // A small receive buffer, so the screen's side fills after a few snapshots.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let stream = socket.connect(server.addr).await.unwrap();
+    let url = format!("ws://{}/ws/screen", server.addr);
+    let (mut screen, _) = tokio_tungstenite::client_async(url, MaybeTlsStream::Plain(stream)).await.unwrap();
+    let hello = ClientMsg::Hello {
+        protocol: PROTOCOL_VERSION,
+        role: Role::Screen,
+        client_id: ClientId::from("hung screen"),
+        build_id: "test".into(),
+    };
+    send(&mut screen, &hello).await;
+    while !next_remote_state(&mut remote).await.screen_connected {}
+
+    // A long announcement on screen makes every screen snapshot large; black on and off sends
+    // one after another. The screen reads none of them (nor sends anything) from here on.
+    let text = "Ogłoszenie parafialne o porządku nabożeństw w przyszłym tygodniu\n".repeat(2_000);
+    let added = command(&mut remote, 1, Rev(0), Command::AddText { title: "Ogłoszenia".into(), text }).await;
+    assert!(matches!(added, CmdOutcome::Applied { .. }));
+    let items = next_remote_state(&mut remote).await.active_set.expect("the demo set").items.len();
+    let number = u32::try_from(items).unwrap();
+    let shown = command(&mut remote, 2, Rev(0), Command::GoToItemNumber { number }).await;
+    assert!(matches!(shown, CmdOutcome::Applied { .. }));
+    // Every frame is watched while black goes on and off (a `command` would skip the snapshot
+    // that reports the screen gone), and the wait ends at the first one that does. Well within
+    // the 30 s idle limit counted from `Hello`: only the bounded send can end the session.
+    let gone = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut toggles = 3..63;
+        let mut waiting_for_result = false;
+        loop {
+            if !waiting_for_result && let Some(seq) = toggles.next() {
+                send(&mut remote, &ClientMsg::Cmd { seq, base_rev: Rev(0), cmd: Command::ToggleBlack }).await;
+                waiting_for_result = true;
+            }
+            let Some(Ok(frame)) = remote.next().await else { panic!("the remote's socket closed") };
+            let Message::Text(text) = frame else { continue };
+            match serde_json::from_str(text.as_str()) {
+                Ok(ServerMsg::Remote { state }) if !state.screen_connected => return,
+                Ok(ServerMsg::CmdResult { .. }) => waiting_for_result = false,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(gone.is_ok(), "a screen that stopped reading still counts as connected");
+    drop(screen);
+    server.stop().await.unwrap();
 }

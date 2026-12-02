@@ -2,20 +2,18 @@
 //! The audience screen: two content layers (A/B) that crossfade, black masks over exclusion
 //! zones, and the black/logo overlay on top.
 //!
-//! The next slide is drawn into the hidden layer; only when its font size is known (fonts
-//! loaded) does it fade in over the old one. Both layers have opaque backgrounds, so the fade
-//! never dims the screen or shows two texts at once. A single async loop performs every
-//! transition, so the layers are changed in exactly one place.
+//! The next slide is drawn into the hidden layer, in the font size the server chose; only when
+//! the font has loaded (or a picture is decoded) does it fade in over the old one. Both layers
+//! have opaque backgrounds, so the fade never dims the screen or shows two texts at once. A single
+//! async loop performs every transition, so the layers are changed in exactly one place.
 
 use futures_util::StreamExt;
 use leptos::html::Div;
 use leptos::prelude::*;
 use sursum_protocol::{DeckId, Overlay, Rect, ScreenLayout, ScreenState, Slide, SlideBody, SlideKey};
-use wasm_bindgen::JsCast;
 
 use crate::calibration::{CalibrationPattern, rect_style};
 use crate::dom;
-use crate::fit::{Fit, fit_deck};
 use crate::slide_view::{SlideView, asset_url};
 use crate::stage::Stage;
 
@@ -25,7 +23,7 @@ struct Shown {
     deck_id: DeckId,
     slide: Slide,
     layout: ScreenLayout,
-    fit: Fit,
+    font_px: u32,
 }
 
 impl Shown {
@@ -37,7 +35,6 @@ impl Shown {
 /// The screen. Feed it the latest snapshot; it never shows anything but content, black or logo.
 #[component]
 pub fn LayeredStage(#[prop(into)] state: Signal<Option<ScreenState>>) -> impl IntoView {
-    let measurer = NodeRef::<Div>::new();
     let layer_refs = [NodeRef::<Div>::new(), NodeRef::<Div>::new()];
     let layers = [RwSignal::new(None::<Shown>), RwSignal::new(None::<Shown>)];
     let front = RwSignal::new(0_usize);
@@ -58,12 +55,19 @@ pub fn LayeredStage(#[prop(into)] state: Signal<Option<ScreenState>>) -> impl In
         let _ = wake.unbounded_send(());
     });
 
-    let parts = Parts { measurer, layer_refs, layers, front, transitions, running, snapshots };
+    let parts = Parts { layer_refs, layers, front, transitions, running, snapshots };
     leptos::task::spawn_local(async move {
         while woken.next().await.is_some() {
             // Only the newest snapshot matters.
             while woken.try_recv().is_ok() {}
-            if let Some(target) = state.get_untracked() {
+            // The stage or its state is gone (disposed; reading either would panic): stop. The
+            // state is a prop and may outlive the stage, so the stage's own values are checked;
+            // `transition_to` reads them before its first await, right after this.
+            if parts.snapshots.try_get_value().is_none() {
+                return;
+            }
+            let Some(latest) = state.try_get_untracked() else { return };
+            if let Some(target) = latest {
                 parts.transition_to(target).await;
             }
         }
@@ -91,7 +95,7 @@ pub fn LayeredStage(#[prop(into)] state: Signal<Option<ScreenState>>) -> impl In
     // Test hooks for the WebDriver suite (ADR 0015): what is shown and how often it changed.
     let deck_id_attr = move || shown().map(|shown| shown.deck_id.0).unwrap_or_default();
     let slide_key_attr = move || shown().map(|shown| shown.slide.key.0).unwrap_or_default();
-    let font_px_attr = move || shown().map(|shown| shown.fit.font_px.to_string()).unwrap_or_default();
+    let font_px_attr = move || shown().map(|shown| shown.font_px.to_string()).unwrap_or_default();
     let transitions_attr = move || transitions.get().to_string();
     let overlay_attr = move || overlay_name(overlay());
     let mask_views = move || masks().into_iter().map(mask_view).collect_view();
@@ -137,7 +141,6 @@ pub fn LayeredStage(#[prop(into)] state: Signal<Option<ScreenState>>) -> impl In
             >
                 {layer_view(layers[0], layer_refs[0])}
                 {layer_view(layers[1], layer_refs[1])}
-                <div class="sursum-layer sursum-measure" node_ref=measurer></div>
                 {mask_views}
                 <div
                     class="sursum-overlay"
@@ -155,7 +158,6 @@ pub fn LayeredStage(#[prop(into)] state: Signal<Option<ScreenState>>) -> impl In
 /// Signals and element references the transition loop works with.
 #[derive(Clone, Copy)]
 struct Parts {
-    measurer: NodeRef<Div>,
     layer_refs: [NodeRef<Div>; 2],
     layers: [RwSignal<Option<Shown>>; 2],
     front: RwSignal<usize>,
@@ -169,7 +171,10 @@ impl Parts {
     /// Brings the screen to `target`. Does nothing if that slide is already shown (e.g. after a
     /// reconnect), so reconnecting never causes a visible transition.
     async fn transition_to(self, target: ScreenState) {
-        let Some(live) = target.live else { return };
+        let Some(live) = target.live else {
+            self.clear();
+            return;
+        };
         let Some(slide) = crate::shown::shown_slide(&live) else { return };
         let current = self.front.get_untracked();
         let unchanged = self.layers[current].with_untracked(|shown| {
@@ -178,15 +183,15 @@ impl Parts {
         if unchanged {
             return;
         }
-        let Some(measurer) = self.measurer.get_untracked() else { return };
-        let measurer: web_sys::HtmlElement = measurer.unchecked_into();
-        // A newer snapshot while fitting or decoding makes this one stale: give up before it
-        // shows (the loop goes on with the newest), instead of fading in a slide already passed.
+        // A newer snapshot while loading the font, decoding or waiting for the frame makes this
+        // one stale: give up before it shows (the loop goes on with the newest), instead of
+        // fading in a slide already passed. A stage that was unmounted meanwhile counts as superseded too.
         let snapshot = self.snapshots.get_value();
-        let superseded = || self.snapshots.get_value() != snapshot;
-        let fit = fit_deck(&live.deck, target.layout.content, &measurer).await;
-        if let SlideBody::Image { asset_id, .. } = &slide.body {
-            dom::decode_image(&asset_url(asset_id)).await;
+        let superseded = || self.snapshots.try_get_value() != Some(snapshot);
+        match &slide.body {
+            SlideBody::Image { asset_id, .. } => dom::decode_image(&asset_url(asset_id)).await,
+            // Never show text in a fallback font: its glyphs are not the ones the size was chosen for.
+            SlideBody::Lyrics { .. } | SlideBody::Text { .. } => dom::fonts_ready().await,
         }
         if superseded() {
             return;
@@ -197,10 +202,14 @@ impl Parts {
             deck_id: live.deck.deck_id.clone(),
             slide,
             layout: target.layout.clone(),
-            fit,
+            font_px: live.fit.font_px,
         }));
-        // Let Leptos render the incoming layer before showing it.
+        // Let Leptos render the incoming layer before showing it. The incoming layer stays hidden
+        // if a newer snapshot came meanwhile; the next transition draws over it.
         dom::next_frame().await;
+        if superseded() {
+            return;
+        }
         let (Some(incoming_element), Some(outgoing_element)) =
             (self.layer_refs[incoming].get_untracked(), self.layer_refs[current].get_untracked())
         else {
@@ -218,11 +227,24 @@ impl Parts {
         set_layer_style(&outgoing_element, 0, 0);
         self.front.set(incoming);
         self.transitions.update(|count| *count += 1);
+    }
 
-        // Fit the next item in advance so its first slide appears without delay.
-        if let Some(upcoming) = target.upcoming {
-            let _ = fit_deck(&upcoming, target.layout.content, &measurer).await;
+    /// Nothing is live, e.g. the server restarted and could not restore the position while this
+    /// page stayed open: hide both layers and forget what they showed, so the screen shows black
+    /// (hard rule 3) instead of a slide left over from before. Does nothing if nothing is shown,
+    /// so a reconnect with nothing live causes no transition either.
+    fn clear(self) {
+        let current = self.front.get_untracked();
+        if self.layers[current].with_untracked(Option::is_none) {
+            return;
         }
+        for (layer, node_ref) in self.layers.iter().zip(&self.layer_refs) {
+            if let Some(element) = node_ref.get_untracked() {
+                set_layer_style(&element, 0, 0);
+            }
+            layer.set(None);
+        }
+        self.transitions.update(|count| *count += 1);
     }
 }
 
@@ -238,12 +260,7 @@ fn layer_view(shown: RwSignal<Option<Shown>>, node_ref: NodeRef<Div>) -> impl In
                     .get()
                     .map(|shown| {
                         view! {
-                            <SlideView
-                                slide=shown.slide
-                                content=shown.layout.content
-                                font_px=shown.fit.font_px
-                                wrap=shown.fit.wrap
-                            />
+                            <SlideView slide=shown.slide content=shown.layout.content font_px=shown.font_px />
                         }
                     })
             }}

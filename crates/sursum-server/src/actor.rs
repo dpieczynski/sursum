@@ -5,10 +5,12 @@
 //! them one at a time, saves the program position and publishes whole snapshots through
 //! `watch` channels. A slow client simply skips intermediate snapshots.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use sursum_core::fit::{Typeface, fit_deck};
 use sursum_core::layout;
 use sursum_core::model::{ItemKind, ServiceSet, SetItem, Song};
 use sursum_core::program::{Context, Live, Outcome, Program, Rejection};
@@ -16,9 +18,9 @@ use sursum_core::search::SearchIndex;
 use sursum_core::slides::SlideRules;
 use sursum_core::versions::VersionId;
 use sursum_protocol::{
-    ClientId, CmdOutcome, Command, Deck, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide, Overlay,
-    Rect, RemoteState, Rev, SaveOutcome, ScreenLayout, ScreenProfile, ScreenState, SetId, SetItemView,
-    SetView, SongDraft, SongId, SongSummary,
+    ClientId, CmdOutcome, Command, Deck, DeckId, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide,
+    Overlay, Rect, RemoteState, Rev, SaveOutcome, ScreenLayout, ScreenProfile, ScreenState, SetId,
+    SetItemView, SetView, SongDraft, SongId, SongSummary, TextFit,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -64,6 +66,14 @@ impl StateHandle {
         let (reply, draft) = oneshot::channel();
         self.requests.send(Request::Draft { song_id, reply }).await.ok()?;
         draft.await.ok().flatten()
+    }
+
+    /// The slides a draft would produce, fitted to the screen's current content rectangle
+    /// (nothing is saved). `None` only while the server shuts down.
+    pub async fn preview(&self, draft: SongDraft) -> Option<sursum_protocol::DraftPreview> {
+        let (reply, preview) = oneshot::channel();
+        self.requests.send(Request::Preview { draft, reply }).await.ok()?;
+        preview.await.ok()
     }
 
     /// Stores imported songs (after a backup) and reloads the library.
@@ -140,10 +150,15 @@ impl StateHandle {
         export.await.ok().flatten()
     }
 
-    /// Removes pictures nothing uses any more (or, with `dry_run`, counts them).
-    pub async fn clean_up_pictures(&self, dry_run: bool) -> Option<sursum_protocol::PictureCleanup> {
+    /// Removes pictures nothing uses any more (or, with `dry_run`, counts them), except the
+    /// fresh `uploads` that may be on their way into a set.
+    pub async fn clean_up_pictures(
+        &self,
+        dry_run: bool,
+        uploads: crate::assets::RecentUploads,
+    ) -> Option<sursum_protocol::PictureCleanup> {
         let (reply, cleanup) = oneshot::channel();
-        self.requests.send(Request::CleanUpPictures { dry_run, reply }).await.ok()?;
+        self.requests.send(Request::CleanUpPictures { dry_run, uploads, reply }).await.ok()?;
         cleanup.await.ok().flatten()
     }
 
@@ -218,6 +233,10 @@ enum Request {
         song_id: SongId,
         reply: oneshot::Sender<Option<SongDraft>>,
     },
+    Preview {
+        draft: SongDraft,
+        reply: oneshot::Sender<sursum_protocol::DraftPreview>,
+    },
     SaveSong {
         draft: SongDraft,
         reply: oneshot::Sender<SaveOutcome>,
@@ -248,6 +267,7 @@ enum Request {
     },
     CleanUpPictures {
         dry_run: bool,
+        uploads: crate::assets::RecentUploads,
         reply: oneshot::Sender<Option<sursum_protocol::PictureCleanup>>,
     },
     SetPin {
@@ -285,64 +305,8 @@ enum Request {
 }
 
 /// Starts the actor thread with restored state.
-pub fn spawn(
-    config: &Config,
-    mut database: Database,
-    platform: &dyn Platform,
-) -> anyhow::Result<StateHandle> {
-    // On a device's very first start (only then) the library gets the demo songs and a demo
-    // set with an id of its own: with a fixed id, two devices' demo sets would be one set.
-    if database.setting::<bool>(STARTED_KEY).context("loading the first-start mark")?.is_none() {
-        let demo_songs = demo::songs();
-        for song in &demo_songs {
-            database.save_song(song, Base::Current).context("storing demo songs")?;
-        }
-        database.save_set(&demo::set(&demo_songs, new_set_id())).context("storing the demo set")?;
-        database.set_setting(STARTED_KEY, &true).context("marking the first start")?;
-    }
-    let churches = database.churches().context("loading the churches")?;
-    let church = database.this_church().context("loading this device's church")?;
-    let sets = database.load_sets().context("loading sets")?;
-    let sets = sets.into_iter().filter(|set| shown_here(config.installation, church.as_ref(), set)).collect();
-    let active_set: Option<SetId> = database.setting(ACTIVE_SET_KEY).context("loading the active set")?;
-    let songs = database.load_songs().context("loading the song library")?;
-    let reviews = database.songs_in_review().context("loading the songs in review")?.into_iter().collect();
-    let set_reviews = database.sets_in_review().context("loading the sets in review")?.into_iter().collect();
-    tracing::info!(songs = songs.len(), "song library loaded");
-    let saved_profile: Option<ScreenProfile> =
-        database.setting(SCREEN_PROFILE_KEY).context("loading the screen profile")?;
-    let profile = layout::fit_to_scene(&saved_profile.unwrap_or(UNCALIBRATED));
-    let logo: Option<sursum_protocol::AssetId> =
-        database.setting::<Option<sursum_protocol::AssetId>>(LOGO_KEY).context("loading the logo")?.flatten();
-    let end_of_item: EndOfItem =
-        database.setting(END_OF_ITEM_KEY).context("loading the end-of-item setting")?.unwrap_or_default();
-    let mut state = AppState {
-        index: SearchIndex::build(&songs),
-        data_dir: config.data_dir.clone(),
-        songs: songs.into_iter().map(|song| (song.id.clone(), song)).collect(),
-        reviews,
-        set_reviews,
-        churches,
-        church,
-        installation: config.installation,
-        sets: SetStore::new(sets, active_set),
-        program: Program::default(),
-        rev: Rev(1),
-        layout: layout_or_fallback(&profile),
-        profile,
-        calibrating_by: None,
-        display_power: DisplayPowerState::Unknown,
-        logo,
-        removed_logo: None,
-        screen_connected: false,
-        end_of_item,
-        transition_ms: config.transition_ms,
-        rules: SlideRules::default(),
-        boot_id: platform.boot_id(),
-        database,
-    };
-    let record = state.database.load_runtime().context("loading runtime state")?;
-    state.restore(record);
+pub fn spawn(config: &Config, database: Database, platform: &dyn Platform) -> anyhow::Result<StateHandle> {
+    let mut state = AppState::load(config, database, platform)?;
 
     let (screen_tx, screen_rx) = watch::channel(Arc::new(state.screen_state()));
     let (remote_tx, remote_rx) = watch::channel(Arc::new(state.remote_state()));
@@ -368,6 +332,9 @@ pub fn spawn(
                     Request::Draft { song_id, reply } => {
                         let _ = reply.send(state.draft(&song_id));
                     }
+                    Request::Preview { draft, reply } => {
+                        let _ = reply.send(state.preview(&draft));
+                    }
                     Request::SongsInReview { reply } => {
                         let _ = reply.send(state.songs_in_review());
                     }
@@ -392,15 +359,13 @@ pub fn spawn(
                         }
                         let _ = reply.send(export.ok());
                     }
-                    Request::CleanUpPictures { dry_run, reply } => {
+                    Request::CleanUpPictures { dry_run, uploads, reply } => {
                         // Without the full list of what is in use, nothing is removed.
                         let cleanup = state.pictures_in_use().and_then(|in_use| {
-                            Ok(crate::assets::remove_unused(
-                                &state.data_dir,
-                                &in_use,
-                                crate::assets::FRESH_UPLOAD,
-                                dry_run,
-                            )?)
+                            let keep = |id: &sursum_protocol::AssetId| {
+                                in_use.contains(id) || uploads.is_fresh(id, std::time::Instant::now())
+                            };
+                            Ok(crate::assets::remove_unused(&state.data_dir, keep, dry_run)?)
                         });
                         if let Err(error) = &cleanup {
                             tracing::error!(?error, "could not clean up pictures");
@@ -545,11 +510,82 @@ struct AppState {
     end_of_item: EndOfItem,
     transition_ms: u32,
     rules: SlideRules,
+    /// The slide font, for choosing font sizes (ADR 0031).
+    typeface: Typeface,
+    /// Fits already chosen, by deck and content rectangle: every snapshot carries the live and
+    /// the next deck's fit, and a long deck is measured once instead of at every snapshot.
+    fits: RefCell<HashMap<(DeckId, Rect), TextFit>>,
     boot_id: Option<String>,
     database: Database,
 }
 
 impl AppState {
+    /// The state restored from the database (on a device's very first start, with the demo
+    /// library).
+    fn load(config: &Config, mut database: Database, platform: &dyn Platform) -> anyhow::Result<Self> {
+        // On a device's very first start (only then) the library gets the demo songs and a demo
+        // set with an id of its own: with a fixed id, two devices' demo sets would be one set.
+        if database.setting::<bool>(STARTED_KEY).context("loading the first-start mark")?.is_none() {
+            let demo_songs = demo::songs();
+            for song in &demo_songs {
+                database.save_song(song, Base::Current).context("storing demo songs")?;
+            }
+            database.save_set(&demo::set(&demo_songs, new_set_id())).context("storing the demo set")?;
+            database.set_setting(STARTED_KEY, &true).context("marking the first start")?;
+        }
+        let churches = database.churches().context("loading the churches")?;
+        let church = database.this_church().context("loading this device's church")?;
+        let sets = database.load_sets().context("loading sets")?;
+        let sets =
+            sets.into_iter().filter(|set| shown_here(config.installation, church.as_ref(), set)).collect();
+        let active_set = stored_active_set(&database).context("loading the active set")?;
+        let songs = database.load_songs().context("loading the song library")?;
+        let reviews =
+            database.songs_in_review().context("loading the songs in review")?.into_iter().collect();
+        let set_reviews =
+            database.sets_in_review().context("loading the sets in review")?.into_iter().collect();
+        tracing::info!(songs = songs.len(), "song library loaded");
+        let saved_profile: Option<ScreenProfile> =
+            database.setting(SCREEN_PROFILE_KEY).context("loading the screen profile")?;
+        let profile = layout::fit_to_scene(&saved_profile.unwrap_or(UNCALIBRATED));
+        let logo: Option<sursum_protocol::AssetId> = database
+            .setting::<Option<sursum_protocol::AssetId>>(LOGO_KEY)
+            .context("loading the logo")?
+            .flatten();
+        let end_of_item: EndOfItem =
+            database.setting(END_OF_ITEM_KEY).context("loading the end-of-item setting")?.unwrap_or_default();
+        let mut state = AppState {
+            index: SearchIndex::build(&songs),
+            data_dir: config.data_dir.clone(),
+            songs: songs.into_iter().map(|song| (song.id.clone(), song)).collect(),
+            reviews,
+            set_reviews,
+            churches,
+            church,
+            installation: config.installation,
+            sets: SetStore::new(sets, active_set),
+            program: Program::default(),
+            rev: Rev(1),
+            layout: layout_or_fallback(&profile),
+            profile,
+            calibrating_by: None,
+            display_power: DisplayPowerState::Unknown,
+            logo,
+            removed_logo: None,
+            screen_connected: false,
+            end_of_item,
+            transition_ms: config.transition_ms,
+            rules: SlideRules::default(),
+            typeface: crate::typeface::load().context("reading the bundled slide font")?,
+            fits: RefCell::new(HashMap::new()),
+            boot_id: platform.boot_id(),
+            database,
+        };
+        let record = state.database.load_runtime().context("loading runtime state")?;
+        state.restore(record);
+        Ok(state)
+    }
+
     /// Pictures that must stay: the logo, every picture in any version of any set in the
     /// database (other churches' and those in review too), what can still be undone (a removed
     /// logo too), and what is on screen (a frozen copy may outlive its item).
@@ -569,101 +605,72 @@ impl AppState {
     fn handle_command(&mut self, actor: &ClientId, base_rev: Rev, command: &Command) -> (CmdOutcome, bool) {
         let result = match command {
             Command::ShowNow { song_id } => return self.show_now(actor, song_id),
-            Command::AddSong { song_id } => self.add_song(song_id),
+            Command::AddSong { song_id } => self.insert_song(song_id, None).map(|_| ()),
             Command::AddText { title, text } => self.add_text(title, text),
             Command::AddImage { title, asset_id } => {
                 if !crate::assets::exists(&self.data_dir, asset_id) {
                     return (CmdOutcome::Rejected { code: ErrorCode::NotFound }, false);
                 }
                 let title = if title.trim().is_empty() { "Obraz" } else { title.trim() };
-                let kind = ItemKind::Image { title: title.to_owned(), asset_id: asset_id.clone() };
-                self.sets.insert(None, new_item_id(), kind).cloned().ok_or(ErrorCode::NoActiveSet).map(Some)
+                self.add_item(ItemKind::Image { title: title.to_owned(), asset_id: asset_id.clone() })
             }
             Command::AddBlank { title } => {
                 let title = if title.trim().is_empty() { "Przerwa" } else { title.trim() };
-                let kind = ItemKind::Blank { title: title.to_owned() };
-                self.sets.insert(None, new_item_id(), kind).cloned().ok_or(ErrorCode::NoActiveSet).map(Some)
+                self.add_item(ItemKind::Blank { title: title.to_owned() })
             }
             Command::RemoveItem { item_id } => self.remove_item(item_id),
-            Command::MoveItem { item_id, to_index } => self.move_item(item_id, *to_index as usize),
-            Command::UndoRemove => self.sets.undo_remove().cloned().ok_or(ErrorCode::NotFound).map(Some),
-            Command::NewSet { name, date } => checked_date(date.as_deref())
-                .map(|date| Some(self.sets.create(new_set_id(), name, date, self.church.clone()).clone())),
+            Command::MoveItem { item_id, to_index } => {
+                let to_index = *to_index as usize;
+                self.change_sets(|sets| saved(sets.move_item(item_id, to_index), ErrorCode::NotFound))
+            }
+            Command::UndoRemove => self.change_sets(|sets| saved(sets.undo_remove(), ErrorCode::NotFound)),
+            Command::NewSet { name, date } => checked_date(date.as_deref()).and_then(|date| {
+                let church = self.church.clone();
+                self.change_sets(|sets| {
+                    Ok(SetWrite::Save(sets.create(new_set_id(), name, date, church).id.clone()))
+                })
+            }),
             Command::DateSet { set_id, date } => checked_date(date.as_deref()).and_then(|date| {
-                self.sets.set_date(set_id, date).cloned().ok_or(ErrorCode::NotFound).map(Some)
+                self.change_sets(|sets| saved(sets.set_date(set_id, date), ErrorCode::NotFound))
             }),
             Command::CopySet { set_id, name, date, church } => {
                 self.copy_set(set_id, name, date.as_deref(), church)
             }
-            Command::ActivateSet { set_id } => {
-                if self.sets.activate(set_id) {
-                    Ok(None)
-                } else {
-                    Err(ErrorCode::NotFound)
-                }
-            }
+            Command::ActivateSet { set_id } => self.change_sets(|sets| {
+                if sets.activate(set_id) { Ok(SetWrite::Active) } else { Err(ErrorCode::NotFound) }
+            }),
             Command::RenameSet { set_id, name } => {
-                self.sets.rename(set_id, name).cloned().ok_or(ErrorCode::NotFound).map(Some)
+                self.change_sets(|sets| saved(sets.rename(set_id, name), ErrorCode::NotFound))
             }
             Command::DeleteSet { set_id } => self.delete_set(set_id),
             Command::KeepSetVersion { set_id, version, add } => self.keep_set_version(set_id, version, add),
             Command::UndoDeleteSet => self.undo_delete_set(),
             Command::SetEndOfItem { mode } => {
-                stored(self.database.set_setting(END_OF_ITEM_KEY, mode), "the end-of-item setting").map(
-                    |()| {
-                        self.end_of_item = *mode;
-                        None
-                    },
-                )
+                stored(self.database.set_setting(END_OF_ITEM_KEY, mode), "the end-of-item setting")
+                    .map(|()| self.end_of_item = *mode)
             }
             Command::SetScreenProfile { profile } => self.set_screen_profile(profile),
             Command::DeleteSong { song_id } => match self.database.delete_song(song_id.as_str()) {
                 Ok(true) => {
                     tracing::info!(%song_id, "song deleted");
                     self.reload_library();
-                    Ok(None)
+                    Ok(())
                 }
                 Ok(false) => Err(ErrorCode::NotFound),
-                Err(error) => stored(Err(error), "a song's deletion").map(|()| None),
+                Err(error) => stored(Err(error), "a song's deletion"),
             },
             Command::SetLogo { asset_id } => self.set_logo(asset_id.as_ref()),
             Command::UndoRemoveLogo => self.undo_remove_logo(),
             Command::Calibrate { on } => {
                 self.calibrating_by = on.then(|| actor.clone());
-                Ok(None)
+                Ok(())
             }
-            Command::NameChurch { name } => match self.database.name_church(name) {
-                Ok(Some(_)) => {
-                    self.reload_churches();
-                    self.adopt_sets(None);
-                    Ok(None)
-                }
-                Ok(None) => Err(ErrorCode::Unsupported),
-                Err(error) => stored(Err(error), "the church's name").map(|()| None),
-            },
-            Command::UseChurch { church_id } => match self.database.use_church(church_id) {
-                Ok(true) => {
-                    let left = self.church.clone();
-                    self.reload_churches();
-                    match self.installation {
-                        sursum_protocol::Installation::Screen => self.adopt_sets(left.as_ref()),
-                        // The desktop program prepares sets for any church: choosing one only
-                        // changes which sets it lists and whose new sets are.
-                        sursum_protocol::Installation::Library => self.reload_sets(),
-                    }
-                    Ok(None)
-                }
-                Ok(false) => Err(ErrorCode::NotFound),
-                Err(error) => stored(Err(error), "this device's church").map(|()| None),
-            },
+            Command::NameChurch { name } => self.name_church(name),
+            Command::UseChurch { church_id } => self.use_church(church_id),
             _ => return self.run_program_command(actor, base_rev, command),
         };
         match result {
-            Ok(changed_set) => {
-                if let Some(set) = changed_set {
-                    self.save_set(&set);
-                }
-                self.save_active_set();
+            Ok(()) => {
                 self.rev = self.rev.next();
                 (CmdOutcome::Applied { rev: self.rev }, true)
             }
@@ -671,12 +678,72 @@ impl AppState {
         }
     }
 
+    /// Changes the sets write-first: `change` works on a copy, what it changed is stored together
+    /// with which set is active (one transaction), and only then does the copy replace the sets.
+    /// A failed write leaves the sets (and what undo can bring back) as they were and refuses the
+    /// command, so the remote is never told about a change that would vanish at the next start.
+    /// The copy is cheap: a parish has tens of sets of a few dozen items.
+    fn change_sets(
+        &mut self,
+        change: impl FnOnce(&mut SetStore) -> Result<SetWrite, ErrorCode>,
+    ) -> Result<(), ErrorCode> {
+        let mut staged = self.sets.clone();
+        let write = change(&mut staged)?;
+        let written = self.database.in_transaction(|database| {
+            match &write {
+                SetWrite::Active => {}
+                SetWrite::Save(set_id) => {
+                    database.save_set(staged.get(set_id).context("the changed set is missing")?)?;
+                }
+                SetWrite::Delete(set_id) => database.delete_set(set_id.as_str())?,
+            }
+            database.set_setting(ACTIVE_SET_KEY, &staged.active_id())
+        });
+        stored(written, "the sets")?;
+        self.sets = staged;
+        Ok(())
+    }
+
+    /// The church this device serves gets a name; the sets made before are moved to it in the
+    /// same transaction.
+    fn name_church(&mut self, name: &str) -> Result<(), ErrorCode> {
+        let named = self.database.in_transaction(|database| {
+            let church = database.name_church(name)?;
+            if let Some(church) = &church {
+                adopt_sets(database, church, None)?;
+            }
+            Ok(church)
+        });
+        stored(named, "the church's name")?.ok_or(ErrorCode::Unsupported)?;
+        self.reload_churches();
+        self.reload_sets();
+        Ok(())
+    }
+
+    /// This device serves another church it knows. A device with a screen takes the sets it
+    /// showed along (in the same transaction); the desktop program prepares sets for any church,
+    /// so choosing one only changes which sets it lists and whose new sets are.
+    fn use_church(&mut self, church_id: &sursum_protocol::ChurchId) -> Result<(), ErrorCode> {
+        let left = self.church.clone();
+        let takes_sets_along = self.installation == sursum_protocol::Installation::Screen;
+        let used = self.database.in_transaction(|database| {
+            let known = database.use_church(church_id)?;
+            if known && takes_sets_along {
+                adopt_sets(database, church_id, left.as_ref())?;
+            }
+            Ok(known)
+        });
+        if !stored(used, "this device's church")? {
+            return Err(ErrorCode::NotFound);
+        }
+        self.reload_churches();
+        self.reload_sets();
+        Ok(())
+    }
+
     /// Sets or (with `None`) removes the parish logo. A removed logo is remembered for
     /// `UndoRemoveLogo`; setting any logo forgets it, so undo never replaces a newer logo.
-    fn set_logo(
-        &mut self,
-        asset_id: Option<&sursum_protocol::AssetId>,
-    ) -> Result<Option<ServiceSet>, ErrorCode> {
+    fn set_logo(&mut self, asset_id: Option<&sursum_protocol::AssetId>) -> Result<(), ErrorCode> {
         if asset_id.is_some_and(|id| !crate::assets::exists(&self.data_dir, id)) {
             return Err(ErrorCode::NotFound);
         }
@@ -690,12 +757,12 @@ impl AppState {
         if self.program.settle_cover(self.logo.as_ref()) {
             self.save_program();
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Brings back the logo removed last. The cover stays as it is: removing the logo turned a
     /// logo cover black, and undo does not put the logo back on screen by itself.
-    fn undo_remove_logo(&mut self) -> Result<Option<ServiceSet>, ErrorCode> {
+    fn undo_remove_logo(&mut self) -> Result<(), ErrorCode> {
         // A picture whose file is gone is refused by `set_logo` with `NotFound`, and undo is
         // over; a storage failure keeps undo possible, so the operator can try again.
         let removed = self.removed_logo.take().ok_or(ErrorCode::NotFound)?;
@@ -707,13 +774,13 @@ impl AppState {
     }
 
     /// Fits a new screen profile to the stage, validates, applies and stores it.
-    fn set_screen_profile(&mut self, profile: &ScreenProfile) -> Result<Option<ServiceSet>, ErrorCode> {
+    fn set_screen_profile(&mut self, profile: &ScreenProfile) -> Result<(), ErrorCode> {
         let profile = layout::fit_to_scene(profile);
         let layout = layout::screen_layout(&profile).map_err(|_| ErrorCode::InvalidProfile)?;
         stored(self.database.set_setting(SCREEN_PROFILE_KEY, &profile), "the screen profile")?;
         self.layout = layout;
         self.profile = profile;
-        Ok(None)
+        Ok(())
     }
 
     /// Shows a song at once: its next occurrence in the active set if it is there (no
@@ -725,8 +792,7 @@ impl AppState {
             return self.run_program_command(actor, Rev(u32::MAX), &command);
         }
         match self.insert_song(song_id, anchor.as_ref()) {
-            Ok((item_id, set)) => {
-                self.save_set(&set);
+            Ok(item_id) => {
                 // An explicit choice of the operator: never stale.
                 let (outcome, _) = self.run_program_command(
                     actor,
@@ -751,27 +817,31 @@ impl AppState {
     }
 
     /// Deletes a set unless an item of it is on screen.
-    fn delete_set(&mut self, set_id: &SetId) -> Result<Option<ServiceSet>, ErrorCode> {
+    fn delete_set(&mut self, set_id: &SetId) -> Result<(), ErrorCode> {
         let set = self.sets.get(set_id).ok_or(ErrorCode::NotFound)?;
         let live = self.program.live.as_ref().map(|live| &live.item_id);
         if live.is_some_and(|item_id| set.position(item_id).is_some()) {
             return Err(ErrorCode::SetOnScreen);
         }
-        if let Err(error) = self.database.delete_set(set_id.as_str()) {
-            tracing::error!(?error, "could not delete a set");
-            return Err(ErrorCode::NotFound);
-        }
-        self.sets.delete(set_id);
+        self.change_sets(|sets| {
+            sets.delete(set_id);
+            Ok(SetWrite::Delete(set_id.clone()))
+        })?;
         self.set_reviews.remove(set_id);
         tracing::info!(%set_id, "set deleted");
-        Ok(None)
+        Ok(())
     }
 
-    fn undo_delete_set(&mut self) -> Result<Option<ServiceSet>, ErrorCode> {
-        // Saving it again (by the caller) puts a live version on top of the deletion.
-        let set = self.sets.undo_delete().cloned().ok_or(ErrorCode::NotFound)?;
-        tracing::info!(set_id = %set.id, "set restored");
-        Ok(Some(set))
+    fn undo_delete_set(&mut self) -> Result<(), ErrorCode> {
+        // Saving it again puts a live version on top of the deletion.
+        let mut restored = None;
+        self.change_sets(|sets| {
+            let set = sets.undo_delete().ok_or(ErrorCode::NotFound)?;
+            restored = Some(set.id.clone());
+            Ok(SetWrite::Save(set.id.clone()))
+        })?;
+        tracing::info!(set_id = ?restored, "set restored");
+        Ok(())
     }
 
     /// "Nowy zestaw z tego": a new, independent set with the same items (new item ids), for this
@@ -782,7 +852,7 @@ impl AppState {
         name: &str,
         date: Option<&str>,
         church: &Option<sursum_protocol::ChurchId>,
-    ) -> Result<Option<ServiceSet>, ErrorCode> {
+    ) -> Result<(), ErrorCode> {
         let date = checked_date(date)?;
         let source = self.sets.get(set_id).ok_or(ErrorCode::NotFound)?;
         let church = match self.installation {
@@ -795,13 +865,17 @@ impl AppState {
             source.items.iter().map(|item| SetItem { id: new_item_id(), kind: item.kind.clone() }).collect();
         let name = if name.trim().is_empty() { source.name.clone() } else { name.trim().to_owned() };
         let copy = ServiceSet { id: new_set_id(), name, items, date, church };
-        Ok(Some(self.sets.add(copy).clone()))
+        self.change_sets(|sets| Ok(SetWrite::Save(sets.add(copy).id.clone())))
     }
 
-    /// The live versions of a set and the set each holds, best first (the shown one first).
-    fn set_version_bodies(&self, set_id: &SetId) -> Option<Vec<(VersionId, bool, ServiceSet)>> {
-        let heads = self.database.set_heads(set_id).ok()?;
-        let shown = heads.current()?.id().clone();
+    /// The live versions of a set and the set each holds, best first (the shown one first);
+    /// `None` for a set the database does not know.
+    fn set_version_bodies(
+        &self,
+        set_id: &SetId,
+    ) -> anyhow::Result<Option<Vec<(VersionId, bool, ServiceSet)>>> {
+        let heads = self.database.set_heads(set_id)?;
+        let Some(shown) = heads.current().map(|version| version.id().clone()) else { return Ok(None) };
         let versions = heads
             .ranked()
             .into_iter()
@@ -810,13 +884,19 @@ impl AppState {
                 Some((version.id().clone(), version.id() == &shown, set))
             })
             .collect();
-        Some(versions)
+        Ok(Some(versions))
     }
 
     /// Every live version of a set this device shows, for the comparison screen.
     fn set_versions(&self, set_id: &SetId) -> Option<sursum_protocol::SetVersions> {
         self.sets.get(set_id)?;
-        let versions = self.set_version_bodies(set_id)?;
+        let versions = match self.set_version_bodies(set_id) {
+            Ok(versions) => versions?,
+            Err(error) => {
+                tracing::error!(?error, "could not read a set's versions");
+                return None;
+            }
+        };
         let sets: Vec<ServiceSet> = versions.iter().map(|(_, _, set)| set.clone()).collect();
         let views = versions
             .iter()
@@ -848,48 +928,25 @@ impl AppState {
 
     /// The set review's "Zostaw tę": one version, with the items chosen from the others, replaces
     /// every version. Like an edit from another remote, it never changes the program (ADR 0005).
-    fn keep_set_version(
-        &mut self,
-        set_id: &SetId,
-        version: &str,
-        add: &[ItemId],
-    ) -> Result<Option<ServiceSet>, ErrorCode> {
+    fn keep_set_version(&mut self, set_id: &SetId, version: &str, add: &[ItemId]) -> Result<(), ErrorCode> {
         self.sets.get(set_id).ok_or(ErrorCode::NotFound)?;
         let keep = VersionId::parse(version).ok_or(ErrorCode::NotFound)?;
-        let versions = self.set_version_bodies(set_id).ok_or(ErrorCode::NotFound)?;
+        let versions =
+            stored(self.set_version_bodies(set_id), "the set review")?.ok_or(ErrorCode::NotFound)?;
         let (kept, others): (Vec<_>, Vec<_>) = versions.into_iter().partition(|(id, _, _)| id == &keep);
         let (_, _, kept) = kept.into_iter().next().ok_or(ErrorCode::NotFound)?;
         let others: Vec<ServiceSet> = others.into_iter().map(|(_, _, set)| set).collect();
         let result = sursum_core::set_review::keep_with_items(&kept, &others, add);
-        if let Err(error) = self.database.resolve_set(&result) {
-            tracing::error!(?error, "could not keep a set version");
-            return Err(ErrorCode::NotFound);
-        }
+        // One write (a savepoint): the review ends completely or not at all.
+        stored(self.database.resolve_set(&result), "a kept set version")?;
         tracing::info!(%set_id, "set reviewed");
         self.reload_sets();
-        Ok(None)
+        Ok(())
     }
 
-    /// After the device's church changed: sets made before it was named, or for the church it
-    /// left, become this church's sets (a version each), then the list is read again.
-    fn adopt_sets(&mut self, left: Option<&sursum_protocol::ChurchId>) {
-        let Some(church) = self.church.clone() else { return };
-        let sets = match self.database.load_sets() {
-            Ok(sets) => sets,
-            Err(error) => return tracing::error!(?error, "could not read the sets"),
-        };
-        for mut set in sets {
-            if set.church.is_none() || set.church.as_ref() == left {
-                set.church = Some(church.clone());
-                if let Err(error) = self.database.save_set(&set) {
-                    tracing::error!(?error, "could not move a set to this church");
-                }
-            }
-        }
-        self.reload_sets();
-    }
-
-    /// Reads the sets this device shows again, keeping the active one if it is still there.
+    /// Reads the sets this device shows again, and which one is active, as a start would: memory
+    /// and the next start then agree (after the desktop program chose another church and back,
+    /// the set stored as active, not a fallback of the church in between).
     fn reload_sets(&mut self) {
         match self.database.sets_in_review() {
             Ok(reviews) => self.set_reviews = reviews.into_iter().collect(),
@@ -899,63 +956,51 @@ impl AppState {
             Ok(sets) => {
                 let shown =
                     sets.into_iter().filter(|set| shown_here(self.installation, self.church.as_ref(), set));
-                self.sets = SetStore::new(shown.collect(), self.sets.active_id().cloned());
+                let active = stored_active_set(&self.database).unwrap_or_else(|error| {
+                    tracing::error!(?error, "could not read the active set");
+                    self.sets.active_id().cloned()
+                });
+                self.sets = SetStore::new(shown.collect(), active);
             }
             Err(error) => tracing::error!(?error, "could not read the sets"),
         }
     }
 
-    fn add_song(&mut self, song_id: &SongId) -> Result<Option<ServiceSet>, ErrorCode> {
-        self.insert_song(song_id, None).map(|(_, set)| Some(set))
-    }
-
     /// Adds announcement slides; pages are separated by an empty line.
-    fn add_text(&mut self, title: &str, text: &str) -> Result<Option<ServiceSet>, ErrorCode> {
+    fn add_text(&mut self, title: &str, text: &str) -> Result<(), ErrorCode> {
         let slides: Vec<String> =
             text.split("\n\n").map(str::trim).filter(|page| !page.is_empty()).map(str::to_owned).collect();
         if slides.is_empty() {
             return Err(ErrorCode::NotFound);
         }
-        let kind = ItemKind::Text { title: title.trim().to_owned(), slides };
-        self.sets.insert(None, new_item_id(), kind).cloned().ok_or(ErrorCode::NoActiveSet).map(Some)
+        self.add_item(ItemKind::Text { title: title.trim().to_owned(), slides })
     }
 
-    fn remove_item(&mut self, item_id: &ItemId) -> Result<Option<ServiceSet>, ErrorCode> {
-        let (index, set) = self.sets.remove(item_id).ok_or(ErrorCode::NotFound)?;
-        let set = set.clone();
-        self.program.item_removed(item_id, index, &set);
-        Ok(Some(set))
+    /// Adds an item at the end of the active set.
+    fn add_item(&mut self, kind: ItemKind) -> Result<(), ErrorCode> {
+        self.change_sets(|sets| saved(sets.insert(None, new_item_id(), kind), ErrorCode::NoActiveSet))
     }
 
-    fn move_item(&mut self, item_id: &ItemId, to_index: usize) -> Result<Option<ServiceSet>, ErrorCode> {
-        self.sets.move_item(item_id, to_index).cloned().ok_or(ErrorCode::NotFound).map(Some)
+    /// Removes an item from the active set. A live item stays on screen: the program only keeps
+    /// its place for "next" (hard rule 4), and only once the removal is stored.
+    fn remove_item(&mut self, item_id: &ItemId) -> Result<(), ErrorCode> {
+        let index = self.sets.active().and_then(|set| set.position(item_id)).ok_or(ErrorCode::NotFound)?;
+        self.change_sets(|sets| saved(sets.remove(item_id).map(|(_, set)| set), ErrorCode::NotFound))?;
+        if let Some(set) = self.sets.active() {
+            self.program.item_removed(item_id, index, set);
+        }
+        Ok(())
     }
 
-    /// Inserts a song into the active set after `anchor` (or at the end).
-    fn insert_song(
-        &mut self,
-        song_id: &SongId,
-        anchor: Option<&ItemId>,
-    ) -> Result<(ItemId, ServiceSet), ErrorCode> {
+    /// Inserts a song into the active set after `anchor` (or at the end); returns the new item.
+    fn insert_song(&mut self, song_id: &SongId, anchor: Option<&ItemId>) -> Result<ItemId, ErrorCode> {
         if !self.songs.contains_key(song_id) {
             return Err(ErrorCode::NotFound);
         }
         let item_id = new_item_id();
         let kind = ItemKind::Song { song_id: song_id.clone(), order_override: None };
-        let set = self.sets.insert(anchor, item_id.clone(), kind).ok_or(ErrorCode::NoActiveSet)?;
-        Ok((item_id, set.clone()))
-    }
-
-    fn save_set(&mut self, set: &ServiceSet) {
-        if let Err(error) = self.database.save_set(set) {
-            tracing::error!(?error, "could not save the set");
-        }
-    }
-
-    fn save_active_set(&self) {
-        if let Err(error) = self.database.set_setting(ACTIVE_SET_KEY, &self.sets.active_id()) {
-            tracing::error!(?error, "could not save the active set");
-        }
+        self.change_sets(|sets| saved(sets.insert(anchor, item_id.clone(), kind), ErrorCode::NoActiveSet))?;
+        Ok(item_id)
     }
 
     /// Runs a command that only changes the program (navigation, overlay).
@@ -1072,6 +1117,10 @@ impl AppState {
         Some(editor::draft_of(song, &version))
     }
 
+    fn preview(&self, draft: &SongDraft) -> sursum_protocol::DraftPreview {
+        editor::preview(draft, &self.layout, &self.typeface)
+    }
+
     /// Saves a draft as a new version built on the one the editor loaded (ADR 0025); refused if
     /// that version was replaced meanwhile. The program keeps its frozen deck until the next
     /// navigation (ADR 0005).
@@ -1179,10 +1228,17 @@ impl AppState {
                 tracing::error!(?error, "could not save the restored cover");
             }
         }
-        // The live item belongs to the set that was active when it went live.
-        let item = saved.set_id.as_ref().and_then(|set_id| self.sets.get(set_id)).and_then(|set| {
-            let item_id = saved.item_id.as_ref()?;
-            set.items.iter().find(|item| &item.id == item_id).cloned()
+        // The record names the set holding the live item; if that set no longer holds it (or the
+        // record named the active set, as before the live item's own set was stored), look in
+        // every set: item ids are unique across sets.
+        let item = saved.item_id.as_ref().and_then(|item_id| {
+            let in_set = |set: &ServiceSet| set.items.iter().find(|item| &item.id == item_id).cloned();
+            saved
+                .set_id
+                .as_ref()
+                .and_then(|set_id| self.sets.get(set_id))
+                .and_then(in_set)
+                .or_else(|| self.sets.holding(item_id).and_then(in_set))
         });
         let Some(item) = item else { return };
         let Some(deck) = compile_item(&self.songs, self.rules, &item).filter(|deck| !deck.slides.is_empty())
@@ -1201,7 +1257,9 @@ impl AppState {
     fn save_program(&self) {
         let live = self.program.live.as_ref();
         let saved = SavedProgram {
-            set_id: self.sets.active().map(|set| set.id.clone()),
+            // The set holding the live item, which need not be the active set: switching sets
+            // leaves the program alone (ADR 0005).
+            set_id: live.and_then(|live| self.sets.holding(&live.item_id)).map(|set| set.id.clone()),
             item_id: live.map(|live| live.item_id.clone()),
             slide_key: live.map(|live| live.deck.slides[live.slide_index].key.clone()),
             overlay: self.program.overlay,
@@ -1215,8 +1273,7 @@ impl AppState {
     fn screen_state(&self) -> ScreenState {
         ScreenState {
             rev: self.rev,
-            live: self.program.live.as_ref().map(live_slide),
-            upcoming: self.upcoming_deck(),
+            live: self.program.live.as_ref().map(|live| self.live_slide(live)),
             overlay: self.program.overlay,
             transition_ms: self.transition_ms,
             layout: self.layout.clone(),
@@ -1234,17 +1291,19 @@ impl AppState {
             end_of_item: self.end_of_item,
             logo: self.logo.as_ref(),
         };
+        let next = self.program.peek_next(&context);
         RemoteState {
             rev: self.rev,
             program: self.screen_state(),
-            next: self.program.peek_next(&context).as_ref().map(live_slide),
+            next: next.as_ref().map(|live| self.live_slide(live)),
             active_set: self.sets.active().map(|set| self.set_view(set)),
             sets: self.sets.summaries(&self.set_reviews),
             can_undo: self.sets.can_undo(),
             display_power: self.display_power.clone(),
             screen_profile: self.profile.clone(),
             screen_connected: self.screen_connected,
-            next_step: self.program.next_step(&context),
+            next_step: self.program.step_to(next.as_ref()),
+            steps: self.program.available_steps(&context),
             end_of_item: self.end_of_item,
             songs_to_review: u32::try_from(self.reviews.len()).unwrap_or(u32::MAX),
             church: self
@@ -1308,22 +1367,40 @@ impl AppState {
         }
     }
 
-    /// The deck of the item after the live one, so the screen can fit it in advance.
-    fn upcoming_deck(&self) -> Option<Deck> {
-        let set = self.sets.active()?;
-        let next_index = match &self.program.live {
-            Some(live) => set.position(&live.item_id)? + 1,
-            None => 0,
-        };
-        compile_item(&self.songs, self.rules, set.items.get(next_index)?)
+    /// A live position as the clients get it, with its deck fitted to the content rectangle.
+    fn live_slide(&self, live: &Live) -> LiveSlide {
+        LiveSlide {
+            deck: live.deck.clone(),
+            slide_index: live.slide_index as u32,
+            gap: live.gap,
+            fit: self.fit(&live.deck),
+        }
+    }
+
+    /// The fit of `deck` in the current content rectangle, from the cache when it was chosen
+    /// before. A deck id is a hash of everything drawn, so an edited song is a new entry; the
+    /// cache is emptied when it grows past a service's worth of decks.
+    fn fit(&self, deck: &Deck) -> TextFit {
+        let key = (deck.deck_id.clone(), self.layout.content);
+        if let Some(fit) = self.fits.borrow().get(&key) {
+            return fit.clone();
+        }
+        let fit = fit_deck(deck, self.layout.content, &self.typeface);
+        let mut fits = self.fits.borrow_mut();
+        if fits.len() >= FIT_CACHE_DECKS {
+            fits.clear();
+        }
+        fits.insert(key, fit.clone());
+        fit
     }
 }
 
-/// How a song is listed in search results.
+/// How a church is listed in the remote.
 fn church_view(church: &crate::db::Church) -> sursum_protocol::ChurchView {
     sursum_protocol::ChurchView { church_id: church.id.clone(), name: church.name.clone() }
 }
 
+/// How a song is listed in search results.
 fn song_summary(song: &Song, review: bool) -> SongSummary {
     let first_line =
         song.verses.iter().flat_map(|verse| &verse.blocks).flat_map(|block| block.texts()).next();
@@ -1360,11 +1437,49 @@ fn shown_here(
 
 /// A storage result as a command outcome: a failed write is logged and refused, so the change
 /// is neither applied in memory nor reported as done (it would vanish at the next start).
-fn stored(result: anyhow::Result<()>, what: &str) -> Result<(), ErrorCode> {
+fn stored<T>(result: anyhow::Result<T>, what: &str) -> Result<T, ErrorCode> {
     result.map_err(|error| {
         tracing::error!(?error, "could not store {what}");
         ErrorCode::StorageFailed
     })
+}
+
+/// The set stored as active; `None` also when no set was left to be active (stored as `null`).
+fn stored_active_set(database: &Database) -> anyhow::Result<Option<SetId>> {
+    Ok(database.setting::<Option<SetId>>(ACTIVE_SET_KEY)?.flatten())
+}
+
+/// What a set command changed, stored before the change is kept (`AppState::change_sets`).
+/// Which set is active is always stored with it.
+enum SetWrite {
+    /// Only which set is active.
+    Active,
+    /// A set's content: a new version on top of the shown one.
+    Save(SetId),
+    /// A set was deleted (a version replacing its heads).
+    Delete(SetId),
+}
+
+/// The write for a command that changed one set, or `missing` if the store refused it (`None`:
+/// no such set or item, or no active set).
+fn saved(set: Option<&ServiceSet>, missing: ErrorCode) -> Result<SetWrite, ErrorCode> {
+    set.map(|set| SetWrite::Save(set.id.clone())).ok_or(missing)
+}
+
+/// After the device's church changed: sets made before it was named, or for the church it left,
+/// become `church`'s sets (a version each). Runs inside the transaction that changed the church.
+fn adopt_sets(
+    database: &mut Database,
+    church: &sursum_protocol::ChurchId,
+    left: Option<&sursum_protocol::ChurchId>,
+) -> anyhow::Result<()> {
+    for mut set in database.load_sets()? {
+        if set.church.is_none() || set.church.as_ref() == left {
+            set.church = Some(church.clone());
+            database.save_set(&set).with_context(|| format!("moving set {} to this church", set.id))?;
+        }
+    }
+    Ok(())
 }
 
 /// A new, globally unique set id (sets travel between devices).
@@ -1376,6 +1491,9 @@ fn new_set_id() -> SetId {
 fn new_item_id() -> ItemId {
     ItemId(format!("item-{}", uuid::Uuid::new_v4()))
 }
+
+/// How many fitted decks the state keeps (`AppState::fit`): more than a service shows.
+const FIT_CACHE_DECKS: usize = 64;
 
 /// The settings key holding the active set.
 const ACTIVE_SET_KEY: &str = "active_set";
@@ -1396,10 +1514,6 @@ fn compile_item(songs: &HashMap<SongId, Song>, rules: SlideRules, item: &SetItem
     sursum_core::slides::compile_item(item, |song_id| songs.get(song_id), rules)
 }
 
-fn live_slide(live: &Live) -> LiveSlide {
-    LiveSlide { deck: live.deck.clone(), slide_index: live.slide_index as u32, gap: live.gap }
-}
-
 /// The layout for a profile, or the plain safe area if the profile is invalid (logged).
 fn layout_or_fallback(profile: &ScreenProfile) -> ScreenLayout {
     match layout::screen_layout(profile) {
@@ -1410,5 +1524,221 @@ fn layout_or_fallback(profile: &ScreenProfile) -> ScreenLayout {
             let content = layout::content_region(&without_zones).unwrap_or(Rect::SCENE);
             ScreenLayout { content, masks: Vec::new() }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::FixedPlatform;
+
+    /// A freshly started device with a screen (demo songs and the demo set, which is active)
+    /// with its data folder.
+    fn started() -> (tempfile::TempDir, AppState) {
+        started_as(sursum_protocol::Installation::Screen)
+    }
+
+    fn started_as(installation: sursum_protocol::Installation) -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = load(dir.path(), installation);
+        (dir, state)
+    }
+
+    /// The state as a start in `data_dir` restores it.
+    fn load(data_dir: &std::path::Path, installation: sursum_protocol::Installation) -> AppState {
+        let config = Config { installation, ..Config::with_data_dir(data_dir) };
+        let platform = FixedPlatform(Some("boot-1".to_owned()));
+        AppState::load(&config, Database::open(data_dir).unwrap(), &platform).unwrap()
+    }
+
+    /// Makes the device know another church, as a library file from its devices would.
+    fn learn_church(state: &mut AppState, name: &str) -> sursum_protocol::ChurchId {
+        let elsewhere = Database::in_memory().unwrap();
+        let church = elsewhere.name_church(name).unwrap().unwrap();
+        let heads = elsewhere.church_heads(&church).unwrap();
+        let known = state.database.church_heads(&church).unwrap();
+        state.database.store_church_heads(&church, &known, &heads).unwrap();
+        state.reload_churches();
+        church
+    }
+
+    fn apply(state: &mut AppState, command: &Command) -> CmdOutcome {
+        let rev = state.rev;
+        state.handle_command(&ClientId::from("organist"), rev, command).0
+    }
+
+    fn applied(state: &mut AppState, command: &Command) {
+        let outcome = apply(state, command);
+        assert!(matches!(outcome, CmdOutcome::Applied { .. }), "{command:?}: {outcome:?}");
+    }
+
+    fn active_set(state: &AppState) -> SetId {
+        state.sets.active_id().cloned().unwrap()
+    }
+
+    /// The id of the active set's item at 1-based `number`.
+    fn item_number(state: &AppState, number: usize) -> ItemId {
+        state.sets.active().unwrap().items[number - 1].id.clone()
+    }
+
+    /// Everything a remote, the screen, the program and the next start would see.
+    #[derive(Debug, PartialEq)]
+    struct Everything {
+        remote: RemoteState,
+        screen: ScreenState,
+        program: Program,
+        stored_sets: Vec<ServiceSet>,
+        stored_active: Option<SetId>,
+        stored_churches: Vec<crate::db::Church>,
+        stored_church: Option<sursum_protocol::ChurchId>,
+    }
+
+    fn everything(state: &AppState) -> Everything {
+        Everything {
+            remote: state.remote_state(),
+            screen: state.screen_state(),
+            program: state.program.clone(),
+            stored_sets: state.database.load_sets().unwrap(),
+            stored_active: stored_active_set(&state.database).unwrap(),
+            stored_churches: state.database.churches().unwrap(),
+            stored_church: state.database.this_church().unwrap(),
+        }
+    }
+
+    #[test]
+    fn set_commands_are_refused_and_change_nothing_when_a_write_fails() {
+        let (dir, mut state) = started();
+        let demo = active_set(&state);
+        applied(&mut state, &Command::NameChurch { name: "Tulce".into() });
+        let elsewhere = learn_church(&mut state, "Gowarzewo");
+        applied(&mut state, &Command::NewSet { name: "Środa".into(), date: None });
+        let other = active_set(&state);
+        applied(&mut state, &Command::NewSet { name: "Piątek".into(), date: None });
+        let doomed = active_set(&state);
+        applied(&mut state, &Command::ActivateSet { set_id: demo.clone() });
+        applied(&mut state, &Command::DeleteSet { set_id: doomed });
+        applied(&mut state, &Command::Next);
+        // The second song leaves the set (undo can bring it back), so "show now" inserts it.
+        let (first, third) = (item_number(&state, 1), item_number(&state, 3));
+        let second = item_number(&state, 2);
+        applied(&mut state, &Command::RemoveItem { item_id: second });
+        let removed_song = state.songs.keys().find(|id| state.occurrence_of(id, None).is_none()).cloned();
+        let picture = crate::assets::store(dir.path(), b"\x89PNG\r\n\x1a\nsynthetic").unwrap();
+        let version = state.database.set_heads(&demo).unwrap().current().unwrap().id().as_str().to_owned();
+        let before = everything(&state);
+
+        state.database.refuse_writes(true).unwrap();
+        let commands = [
+            Command::ShowNow { song_id: removed_song.unwrap() },
+            Command::AddSong { song_id: state.songs.keys().next().cloned().unwrap() },
+            Command::AddText { title: "Ogłoszenia".into(), text: "Kolekta".into() },
+            Command::AddImage { title: String::new(), asset_id: picture },
+            Command::AddBlank { title: String::new() },
+            // The live item: the program must not move its place for "next" either.
+            Command::RemoveItem { item_id: first },
+            Command::MoveItem { item_id: third, to_index: 0 },
+            Command::UndoRemove,
+            Command::NewSet { name: "Niedziela".into(), date: Some("2026-11-29".into()) },
+            Command::DateSet { set_id: demo.clone(), date: Some("2026-11-29".into()) },
+            Command::CopySet { set_id: demo.clone(), name: "Kopia".into(), date: None, church: None },
+            Command::ActivateSet { set_id: other.clone() },
+            Command::RenameSet { set_id: demo.clone(), name: "Niedziela".into() },
+            Command::DeleteSet { set_id: other },
+            Command::UndoDeleteSet,
+            Command::KeepSetVersion { set_id: demo, version, add: Vec::new() },
+            Command::NameChurch { name: "Parafia w Tulcach".into() },
+            Command::UseChurch { church_id: elsewhere },
+        ];
+        for command in commands {
+            let outcome = apply(&mut state, &command);
+            assert_eq!(outcome, CmdOutcome::Rejected { code: ErrorCode::StorageFailed }, "{command:?}");
+            assert_eq!(everything(&state), before, "{command:?} changed the state");
+        }
+
+        // What undo can bring back survived the refused attempts.
+        state.database.refuse_writes(false).unwrap();
+        applied(&mut state, &Command::UndoRemove);
+        applied(&mut state, &Command::UndoDeleteSet);
+        assert_eq!(state.database.load_sets().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_stored_set_change_is_kept_together_with_the_active_set() {
+        let (_dir, mut state) = started();
+        applied(&mut state, &Command::NewSet { name: "Środa".into(), date: None });
+        let created = active_set(&state);
+        applied(&mut state, &Command::AddText { title: "Ogłoszenia".into(), text: "Kolekta".into() });
+        let stored = state.database.load_sets().unwrap();
+        let stored = stored.iter().find(|set| set.id == created).unwrap();
+        assert_eq!(Some(stored), state.sets.get(&created));
+        assert_eq!(stored_active_set(&state.database).unwrap(), Some(created));
+    }
+
+    #[test]
+    fn a_device_whose_last_set_was_deleted_starts_again_without_an_active_set() {
+        let (dir, mut state) = started();
+        let demo = active_set(&state);
+        applied(&mut state, &Command::DeleteSet { set_id: demo });
+        assert_eq!(state.sets.active_id(), None);
+        drop(state);
+        let state = load(dir.path(), sursum_protocol::Installation::Screen);
+        assert_eq!(state.sets.active_id(), None);
+        assert!(state.remote_state().sets.is_empty());
+    }
+
+    #[test]
+    fn after_choosing_another_church_and_back_the_active_set_is_the_one_a_start_picks() {
+        let installation = sursum_protocol::Installation::Library;
+        let (dir, mut state) = started_as(installation);
+        applied(&mut state, &Command::NameChurch { name: "Tulce".into() });
+        let tulce = state.church.clone().unwrap();
+        let gowarzewo = learn_church(&mut state, "Gowarzewo");
+        applied(&mut state, &Command::NewSet { name: "Środa".into(), date: None });
+        let chosen = active_set(&state);
+        applied(&mut state, &Command::NewSet { name: "Piątek".into(), date: None });
+        applied(&mut state, &Command::ActivateSet { set_id: chosen.clone() });
+
+        // Gowarzewo has no sets yet: nothing is active there, and nothing is stored about it.
+        applied(&mut state, &Command::UseChurch { church_id: gowarzewo });
+        assert_eq!(state.sets.active_id(), None);
+        applied(&mut state, &Command::UseChurch { church_id: tulce });
+        assert_eq!(state.sets.active_id(), Some(&chosen));
+        drop(state);
+        assert_eq!(load(dir.path(), installation).sets.active_id(), Some(&chosen));
+    }
+
+    #[test]
+    fn the_live_deck_is_fitted_to_the_content_rectangle_and_refitted_when_it_changes() {
+        let (_dir, mut state) = started();
+        applied(&mut state, &Command::GoToItemNumber { number: 2 });
+        applied(&mut state, &Command::Next);
+        let screen = state.screen_state();
+        let live = screen.live.expect("a live slide");
+        assert_eq!(live.fit, fit_deck(&live.deck, screen.layout.content, &state.typeface));
+        let next = state.remote_state().next.expect("a next slide");
+        assert_eq!(next.fit, fit_deck(&next.deck, screen.layout.content, &state.typeface));
+
+        // A zone takes most of the width: the same frozen deck gets smaller text.
+        let zone = sursum_protocol::ExclusionZone {
+            name: "Filar".into(),
+            rect: Rect::new(0, 0, 1200, 1080),
+            mask: sursum_protocol::MaskMode::Black,
+        };
+        let profile =
+            ScreenProfile { safe_area: sursum_protocol::Insets::uniform(48), exclusions: vec![zone] };
+        applied(&mut state, &Command::SetScreenProfile { profile });
+        let narrow = state.screen_state().live.expect("a live slide");
+        assert_eq!(narrow.deck, live.deck);
+        assert!(narrow.fit.font_px < live.fit.font_px, "{:?} vs {:?}", narrow.fit, live.fit);
+    }
+
+    #[test]
+    fn the_editor_preview_is_fitted_like_the_screen() {
+        let (_dir, state) = started();
+        let draft =
+            SongDraft { title: "Próba".into(), lyrics: "[V1]\n Krótko".into(), ..SongDraft::default() };
+        let preview = state.preview(&draft);
+        assert_eq!(preview.fit, fit_deck(&preview.deck, state.layout.content, &state.typeface));
+        assert_eq!(preview.layout, state.layout, "the layout it was fitted for");
     }
 }

@@ -39,7 +39,7 @@ ts-rs. The project owner prefers a single language and toolchain without Node/np
   logic.
 - New risks: Leptos is pre-1.0 (pin 0.8.x, keep Leptos code confined to `sursum-slide`,
   `sursum-client` and `apps/*`); WASM size and startup time must be measured (release profile
-  with `opt-level = "z"`, LTO, `wasm-opt`, CI size check); `wasm-bindgen-cli` must match the
+  with `opt-level = "z"`, LTO, `wasm-opt`, CI size report); `wasm-bindgen-cli` must match the
   `wasm-bindgen` crate version; browser APIs are called through `web-sys` (more verbose).
 - Clippy runs for both native and `wasm32-unknown-unknown`; `leptosfmt` formats `view!` macros.
 - ADR 0010 is amended: license metadata lives only in Cargo manifests.

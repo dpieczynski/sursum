@@ -26,14 +26,15 @@ impl Rect {
         Rect { x, y, width, height }
     }
 
-    /// Exclusive right edge.
+    /// Exclusive right edge. Saturates instead of overflowing, so a rectangle read from a
+    /// hand-edited or foreign profile can never panic (debug) or wrap around (release).
     pub const fn right(&self) -> u32 {
-        self.x + self.width
+        self.x.saturating_add(self.width)
     }
 
-    /// Exclusive bottom edge.
+    /// Exclusive bottom edge; saturates like [`Rect::right`].
     pub const fn bottom(&self) -> u32 {
-        self.y + self.height
+        self.y.saturating_add(self.height)
     }
 
     /// Area in square scene pixels.

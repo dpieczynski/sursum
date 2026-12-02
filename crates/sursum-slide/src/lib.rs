@@ -2,10 +2,9 @@
 //! Slide rendering shared by the audience screen and the remote preview.
 //!
 //! This crate is the **only** place that draws a slide, so the preview on the remote is the
-//! same component as the screen. It contains no domain logic: what to show comes from the
-//! server; this crate decides only how big the text can be (that needs font metrics).
+//! same component as the screen. It contains no domain logic and measures nothing: what to show
+//! and how big its text is come from the server (`LiveSlide.fit`, ADR 0031).
 //!
-//! - [`fit`]: choosing one font size per deck (pure algorithm + DOM measuring).
 //! - [`stage`]: the fixed 1920×1080 stage scaled to its container.
 //! - [`slide_view`]: one slide.
 //! - [`theme`]: the one fixed text style.
@@ -16,7 +15,6 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub mod calibration;
-pub mod fit;
 pub mod layered;
 pub mod preview;
 pub mod shown;

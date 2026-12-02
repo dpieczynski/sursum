@@ -3,6 +3,9 @@
 
 export SURSUM_BUILD_ID := `git describe --always --dirty 2>/dev/null || echo dev`
 
+# Chromium end-to-end tests at a time (`just e2e`).
+e2e_threads := env("SURSUM_E2E_THREADS", "3")
+
 # List recipes.
 default:
     @just --list
@@ -25,6 +28,18 @@ desktop: build-web
 # it is built on Windows (CI and releases). The web apps and the program share the build id above.
 desktop-windows: build-web
     cargo build --release -p sursum-desktop --target x86_64-pc-windows-msvc
+
+# After `desktop-windows`, on Windows with the Windows SDK; unsigned (the Store signs it).
+# `just msix --release` refuses a build that is not exactly a `vX.Y.Z` tag.
+# The desktop program as an MSIX package for the Microsoft Store (ADR 0033): target/msix/sursum.msix.
+msix *flags:
+    pwsh -NoProfile -File scripts/msix.ps1 -Exe target/x86_64-pc-windows-msvc/release/sursum.exe \
+        -Version "$(scripts/msix-version.sh {{flags}} "$SURSUM_BUILD_ID")" -Out target/msix/sursum.msix
+
+# Commit the result; needs ImageMagick with librsvg.
+# Render the MSIX package's logos from the program's icon.
+msix-assets:
+    scripts/msix-assets.sh
 
 # The server's tests on Windows, where the desktop program runs it (after `desktop-windows`,
 # which builds the embedded apps). Catches what only Windows does, e.g. with directories.
@@ -79,26 +94,36 @@ browsers:
 browsers-stop:
     -podman stop sursum-chromedriver sursum-wpedriver sursum-webkitgtkdriver
 
-# Browser tests of the font fitting in the shared drawing crate (needs `just browsers`).
+# Browser tests of the shared drawing crate: late work after unmounting (needs `just browsers`).
+# Font sizes come from the server (ADR 0031); `just e2e` checks them in every engine.
 test-wasm:
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER_REMOTE=http://127.0.0.1:9515 \
-        cargo test -p sursum-slide --target wasm32-unknown-unknown --test dom
+        cargo test -p sursum-slide --target wasm32-unknown-unknown --test unmount
 
-# End-to-end tests: everything on Chromium, then the screen on WPE WebKit (MiniBrowser, ADR 0015), then
-# the remote on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit).
+# End-to-end tests: everything on Chromium, then the suites whose screen runs on the engine under test
+# (`screen`, `remote`) with the screen on WPE WebKit (MiniBrowser, ADR 0015), then the remote suites
+# on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit). The other suites
+# put their screen on Chromium or have none, so a WPE pass would only repeat the first.
+# The Chromium pass runs `SURSUM_E2E_THREADS` tests at a time (default 3, for the CI runner's 4
+# cores: each test drives a server and two or three browsers); chromedriver takes many sessions and
+# each test has its own server and data. The `screen` suite's tests still take turns among
+# themselves (timing and screenshots of a full-size screen). The WPE
+# pass stays serial (WPEWebDriver allows one session), and so does the WebKitGTK pass (its driver
+# loses clicks under load; `click_until_shown`).
 e2e: build-web
     cargo build -p sursum-server --features e2e-hooks
-    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads=1
-    SURSUM_E2E_BROWSER=wpe cargo test -p sursum-e2e -- --ignored --test-threads=1
+    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
+    SURSUM_E2E_BROWSER=wpe cargo test -p sursum-e2e --test screen --test remote -- --ignored --test-threads=1
     SURSUM_E2E_BROWSER=chromium SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
-        --test remote --test remote_live --test remote_sets --test remote_library -- --ignored --test-threads=1
+        --test remote --test remote_live --test remote_sets --test remote_library --test remote_files \
+        -- --ignored --test-threads=1
 
 # Screenshots of the screen and the remote, for a quick visual check.
 screenshots dir="screenshots": build-web
     cargo build -p sursum-server
     cargo run -p sursum-e2e --example screenshots -- {{dir}}
 
-# Screenshots of the remote on a phone, an upright and a landscape tablet (operator and admin).
+# Screenshots of the remote on a phone and on Android and 4:3 tablets upright and lying, every tab.
 remote-sizes dir="remote-sizes": build-web
     cargo build -p sursum-server
     cargo run -p sursum-e2e --example remote_sizes -- {{dir}}
@@ -121,6 +146,7 @@ lint:
     cargo clippy -p sursum-slide -p sursum-client -p sursum-screen -p sursum-remote --target wasm32-unknown-unknown -- -D warnings
     cargo-zigbuild clippy -p sursum-desktop --target x86_64-pc-windows-gnu --all-targets -- -D warnings
     scripts/check-spdx.sh
+    scripts/msix-version-test.sh
     cargo deny check
 
 # Cross-compile the server for the Raspberry Pi (needs zig and cargo-zigbuild).
@@ -140,26 +166,34 @@ update-keys:
     @test -n "${SURSUM_BUNDLE_KEY:-}" || { echo "set SURSUM_BUNDLE_KEY (public update key, see docs/releasing.md)" >&2; exit 1; }
     @test -f "${SURSUM_BUNDLE_SIGNING_KEY:-}" || { echo "set SURSUM_BUNDLE_SIGNING_KEY (path of the secret key file)" >&2; exit 1; }
 
-# The rebuilt WPE WebKit packages the image installs (ADR 0027): the `wpewebkit-debs` artifact of a
-# successful run of .github/workflows/wpewebkit.yml, into target/wpe-debs. By default the latest
-# run on main started by a push or by hand: a pull request's run (a fork's branch may be called
-# main too) must never reach a release, which signs whatever this fetches. `just wpe-debs any`
-# takes the latest successful run of any branch (trial images, which a throwaway key signs);
-# `just wpe-debs <run id>` takes that run.
-wpe-debs from="main":
+# The rebuilt WPE WebKit packages the image installs (ADR 0027), into target/wpe-debs: the assets
+# of the GitHub release that image/wpewebkit.sha256 names, each checked against the SHA-256 sum
+# committed there (ADR 0027 amendment of 2026-12-02), so every image and release installs exactly
+# the reviewed build. `just wpe-debs <run id>` takes that run's `wpewebkit-debs` artifact instead,
+# unchecked, to try a new build in a local trial image only.
+wpe-debs from="pinned":
     #!/usr/bin/env bash
     set -euo pipefail
-    case "{{from}}" in
-        main) pick='select(.headBranch == "main" and (.event == "push" or .event == "workflow_dispatch"))' ;;
-        any) pick='.' ;;
-        *[!0-9]* | "") echo "wpe-debs: main, any or a run id, not '{{from}}'" >&2; exit 1 ;;
-        *) pick="select(.databaseId == {{from}})" ;;
-    esac
-    run=$(gh run list --workflow wpewebkit.yml --status success --limit 100 \
-        --json databaseId,headBranch,event --jq "[.[] | $pick][0].databaseId // empty")
-    test -n "$run" || { echo "no successful wpewebkit.yml run for '{{from}}'" >&2; exit 1; }
+    # Fetched into a staging folder and moved into place only when complete (and, pinned, checked),
+    # so a failed download or a wrong sum never leaves packages that `just image` would take.
     rm -rf target/wpe-debs
-    gh run download "$run" --name wpewebkit-debs --dir target/wpe-debs
+    mkdir -p target
+    staging=$(mktemp -d target/wpe-debs.XXXXXX)
+    trap 'rm -rf "$staging"' EXIT
+    case "{{from}}" in
+        pinned)
+            pin=image/wpewebkit.sha256
+            tag=$(sed -n 's/^# release: //p' "$pin")
+            test -n "$tag" || { echo "no '# release:' line in $pin" >&2; exit 1; }
+            sums=$(grep -Ev '^[[:space:]]*(#|$)' "$pin")
+            patterns=()
+            while read -r _ name; do patterns+=(--pattern "$name"); done <<< "$sums"
+            gh release download "$tag" --dir "$staging" "${patterns[@]}"
+            (cd "$staging" && sha256sum --check --strict) <<< "$sums" ;;
+        *[!0-9]* | "") echo "wpe-debs: no argument or a run id, not '{{from}}'" >&2; exit 1 ;;
+        *) gh run download "{{from}}" --name wpewebkit-debs --dir "$staging" ;;
+    esac
+    mv "$staging" target/wpe-debs
     ls target/wpe-debs
 
 # Device image for a Raspberry Pi 5 (ADR 0013, image/) with this checkout's server in its

@@ -7,9 +7,9 @@ is our own axum app, not a Leptos SSR server). No Node, npm or TypeScript. Appli
 - `crates/sursum-protocol`: the shared serde types. Change them there; both the server and the
   apps pick them up. Data only (see root CLAUDE.md, rule 2).
 - `crates/sursum-slide`: the **only** place that draws slides (`Stage`, `SlideView`,
-  `LayeredStage`, `Masks`, `fit_deck`). The screen and the remote preview both use it, so the
-  preview matches the screen. Keep the fit algorithm pure (`fit_font_size` with a measuring
-  closure) and the DOM measuring code small.
+  `LayeredStage`, `SlidePreview`; `LayeredStage` and `SlidePreview` draw the masks). The screen and
+  the remote preview both use it, so the preview matches the screen. It measures nothing: the
+  font size and, rarely, broken rows come from the server (`LiveSlide.fit`, ADR 0031).
 - `crates/sursum-client`: WebSocket connection (reconnect with backoff, heartbeat, Hello/Welcome,
   reload on a new server build). No UI; apps keep their state in their own signals.
 - `apps/screen`: draws only. No UI, no i18n, no error messages, no cursor, no network resources;
@@ -22,8 +22,8 @@ is our own axum app, not a Leptos SSR server). No Node, npm or TypeScript. Appli
   plus undo; black is always one tap.
 - `view!` macros contain markup only: build lists and closures in plain functions/variables
   before the macro, otherwise `leptosfmt` and `rustfmt` disagree (`just lint` runs both).
-- No business logic in the browser: send commands, render snapshots. Font-size fitting is the
-  only computation done here (it needs font metrics).
+- No business logic in the browser: send commands, render snapshots. Browsers only draw; even the
+  font size is the server's (ADR 0031).
 - Components ≲150 lines; logic outside `view!`; format with `leptosfmt`; `web-sys` instead of
   hand-written `wasm_bindgen` externs; no `unsafe`.
 - **Screen API contract (ADR 0015)**: the screen runs on WPE WebKit 2.54 on the device (ADR 0027),
@@ -36,5 +36,6 @@ is our own axum app, not a Leptos SSR server). No Node, npm or TypeScript. Appli
 - Test hooks for WebDriver are `data-*` attributes (`data-deck-id`, `data-slide-key`,
   `data-transitions`), not globals.
 - Keep `wasm-bindgen` (Cargo.lock) and `wasm-bindgen-cli` (`.github/workflows/`) at the same version.
-- The text style (font, colour, size range) is `sursum-slide/src/theme.rs`, not protocol data.
+- The text style (font, colour) is `sursum-slide/src/theme.rs`, not protocol data; the font size
+  comes from the server (ADR 0031).
 - SPDX header in every file (`<!-- … -->` in `.html`, `/* … */` in `.css`).

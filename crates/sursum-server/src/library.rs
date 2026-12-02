@@ -244,14 +244,16 @@ pub fn read_bundle(reader: impl Read + Seek) -> anyhow::Result<Incoming> {
     Ok(Incoming { songs, churches, sets, pictures })
 }
 
-/// The names of the file's picture entries (`assets/<id>` with a well-formed id).
+/// The names of the file's picture entries (`assets/<id>` with a well-formed id), each once and
+/// sorted: a picture filed twice is still one picture to count and to store.
 fn picture_entries<R: Read + Seek>(archive: &zip::ZipArchive<R>) -> Vec<String> {
-    archive
+    let names: std::collections::BTreeSet<String> = archive
         .file_names()
         .filter_map(Result::ok)
         .filter(|name| name.strip_prefix(PICTURES).is_some_and(is_picture_id))
         .map(|name| name.into_owned())
-        .collect()
+        .collect();
+    names.into_iter().collect()
 }
 
 /// A picture id as the store makes it: 64 hex digits and a known extension.
@@ -269,21 +271,29 @@ pub fn missing_pictures(incoming: &Incoming, data_dir: &Path) -> u32 {
     u32::try_from(missing).unwrap_or(u32::MAX)
 }
 
-/// Stores the file's pictures this device does not have; returns how many. Each is read through
-/// the store's size cap and must hash to the id it is filed under, so a file cannot plant a
-/// picture under another one's id.
-pub fn store_pictures(reader: impl Read + Seek, data_dir: &Path) -> anyhow::Result<u32> {
+/// Stores the file's pictures this device does not have; returns how many. Every picture in the
+/// file counts as a fresh upload from before it is stored (once its bytes are checked) until its
+/// sets are merged, so a clean-up in between never takes it. Each is read through the store's size cap and must hash
+/// to the id it is filed under before it is written, so a file cannot plant a picture under
+/// another one's id (and a refused one leaves nothing behind).
+pub fn store_pictures(
+    reader: impl Read + Seek,
+    data_dir: &Path,
+    uploads: &crate::assets::RecentUploads,
+) -> anyhow::Result<u32> {
     let mut archive = zip::ZipArchive::new(reader).context("not a .sursum file")?;
     let mut added = 0;
     for name in picture_entries(&archive) {
         let id = AssetId::from(&name[PICTURES.len()..]);
         if crate::assets::exists(data_dir, &id) {
+            // Stored under its hash already, so these bytes are known to be right.
+            uploads.record(id, std::time::Instant::now());
             continue;
         }
         let entry = archive.by_name(&name)?;
         let bytes = crate::limits::read_capped(entry, crate::assets::MAX_ASSET_BYTES as u64, &name)?;
-        let stored = crate::assets::store(data_dir, &bytes).with_context(|| format!("picture {name}"))?;
-        anyhow::ensure!(stored == id, "picture {name} does not match its id");
+        crate::assets::receive_as(data_dir, &id, &bytes, uploads)
+            .with_context(|| format!("picture {name}"))?;
         added += 1;
     }
     Ok(added)
@@ -781,6 +791,32 @@ mod tests {
         for line in [bad_ancestor, not_a_song, bad_id, no_heads] {
             assert!(read_bundle(std::io::Cursor::new(file_with_line(&line))).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_picture_filed_under_another_id_is_refused_and_leaves_nothing_behind() {
+        let png = b"\x89PNG\r\n\x1a\nnot the picture its name says";
+        let manifest = br#"{"format":2,"songs":0}"#;
+        let file_with =
+            |name: &str| zip_of(&[("manifest.json", manifest, 1), ("songs.jsonl", b"", 1), (name, png, 1)]);
+        let uploads = crate::assets::RecentUploads::new(crate::assets::FRESH_UPLOAD);
+        let wrong = format!("{PICTURES}{}.png", "a".repeat(64));
+        let file = file_with(&wrong);
+        let incoming = read_bundle(std::io::Cursor::new(&file)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(missing_pictures(&incoming, dir.path()), 1);
+        let error = store_pictures(std::io::Cursor::new(&file), dir.path(), &uploads).unwrap_err();
+        assert!(format!("{error:#}").contains("do not give its id"), "{error:#}");
+        let now = std::time::Instant::now();
+        assert!(!uploads.is_fresh(&AssetId::from(&wrong[PICTURES.len()..]), now), "nor recorded as fresh");
+        assert!(crate::assets::list(dir.path()).unwrap().is_empty());
+        let leftovers = std::fs::read_dir(dir.path().join("assets")).map_or(0, |entries| entries.count());
+        assert_eq!(leftovers, 0, "not even a temporary file");
+
+        let right = format!("{PICTURES}{}", crate::assets::id_of(png).unwrap());
+        let file = file_with(&right);
+        assert_eq!(store_pictures(std::io::Cursor::new(&file), dir.path(), &uploads).unwrap(), 1);
+        assert_eq!(crate::assets::list(dir.path()).unwrap().len(), 1);
     }
 
     #[test]

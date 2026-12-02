@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use rust_embed::Embed;
+use rust_embed::{Embed, EmbeddedFile};
 use serde::Deserialize;
 use sursum_protocol::{
     DeviceView, PairOutcome, PairRequest, PairingProof, PairingProofRequest, Role, ServerId, ServerIdentity,
@@ -23,6 +23,7 @@ use tokio::net::TcpListener;
 use crate::actor::StateHandle;
 use crate::auth::{self, Access, PinCheck};
 use crate::config::Config;
+use crate::precompressed;
 use crate::ws;
 
 /// The screen app as built by Trunk (`apps/screen/dist`).
@@ -71,6 +72,7 @@ struct App {
     protocol_version: u16,
     maintenance: Maintenance,
     installation: sursum_protocol::Installation,
+    uploads: crate::assets::RecentUploads,
 }
 
 /// `GET /healthz/trial`: whether a system on trial works (ADR 0019): the state actor answers
@@ -127,6 +129,7 @@ pub fn router(
         protocol_version: config.protocol_version,
         maintenance,
         installation: config.installation,
+        uploads: crate::assets::RecentUploads::new(config.fresh_upload),
     };
     // Everything that controls the screen or changes data needs a paired device (once a PIN is
     // set); a paired device may do all of it (ADR 0024).
@@ -402,7 +405,8 @@ async fn update_status(State(app): State<App>) -> Response {
 /// `POST /api/assets`: stores an uploaded picture and returns its id (JSON string).
 async fn upload_asset(State(app): State<App>, body: axum::body::Bytes) -> Response {
     let data_dir = app.data_dir.clone();
-    match tokio::task::spawn_blocking(move || crate::assets::store(&data_dir, &body)).await {
+    let uploads = app.uploads.clone();
+    match tokio::task::spawn_blocking(move || crate::assets::receive(&data_dir, &body, &uploads)).await {
         Ok(Ok(id)) => axum::Json(id).into_response(),
         Ok(Err(error @ crate::assets::AssetError::UnsupportedType)) => {
             (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string()).into_response()
@@ -430,38 +434,56 @@ async fn install_system_update(State(app): State<App>, body: axum::body::Body) -
     let system = app.maintenance.system.clone();
     let data_dir = app.data_dir.clone();
     // One upload at a time: a second one must not overwrite the first while it is staged or
-    // installed, so the status is read only while holding the lock.
-    let Ok(_busy) = app.maintenance.busy.try_lock() else { return refuse(InstallRefusal::Busy) };
-    match system.status(&data_dir) {
-        None => return refuse(InstallRefusal::NotSupervised),
-        Some(_) if system.key.is_none() => return refuse(InstallRefusal::NoKey),
-        Some(status) if !status.can_install && system.supervised => return refuse(InstallRefusal::Busy),
-        Some(status) if !status.can_install => return refuse(InstallRefusal::NotSupervised),
-        Some(_) => {}
-    }
-    let incoming = match system.incoming(&data_dir) {
-        Ok(incoming) => incoming,
-        Err(error) => {
-            tracing::error!(?error, "could not receive a system update");
-            return refuse(InstallRefusal::Failed);
-        }
+    // installed, so the status is read only while holding the lock. The lock is owned and goes
+    // with the received file into the blocking work: if this request is dropped (the client
+    // leaves, the server stops) while that work runs, it is released only once the work and its
+    // clean-up are done, so a retried upload can never truncate or lose the file under it.
+    let Ok(busy) = app.maintenance.busy.clone().try_lock_owned() else {
+        return refuse(InstallRefusal::Busy);
+    };
+    // Reading the status and creating the file touch the SD card: off the async workers.
+    let opened = {
+        let (system, data_dir) = (system.clone(), data_dir.clone());
+        tokio::task::spawn_blocking(move || {
+            match system.status(&data_dir) {
+                None => return Err(InstallRefusal::NotSupervised),
+                Some(_) if system.key.is_none() => return Err(InstallRefusal::NoKey),
+                Some(status) if !status.can_install && system.supervised => return Err(InstallRefusal::Busy),
+                Some(status) if !status.can_install => return Err(InstallRefusal::NotSupervised),
+                Some(_) => {}
+            }
+            system.incoming(&data_dir).and_then(|path| IncomingUpdate::create(path, busy)).map_err(|error| {
+                tracing::error!(?error, "could not receive a system update");
+                InstallRefusal::Failed
+            })
+        })
+        .await
+    };
+    let (file, incoming) = match opened {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(refusal)) => return refuse(refusal),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let received = async {
-        let file = std::fs::File::create(&incoming).map_err(UploadError::Storage)?;
         let file = receive_into(body, file, crate::system_update::MAX_SYSTEM_BYTES).await?;
         blocking(move || file.sync_all()).await.map_err(UploadError::Storage)
     }
     .await;
     if let Err(error) = received {
         tracing::warn!(?error, "system update upload failed");
-        let _ = std::fs::remove_file(&incoming);
         return refuse(InstallRefusal::Failed);
     }
     let staged = {
-        let incoming = incoming.clone();
-        tokio::task::spawn_blocking(move || system.stage(&data_dir, &incoming)).await
+        let path = incoming.path.clone();
+        tokio::task::spawn_blocking(move || {
+            let staged = system.stage(&data_dir, &path);
+            // Staging moved the file on success; whatever is left is removed here, on the
+            // blocking pool, and only then is the lock released.
+            drop(incoming);
+            staged
+        })
+        .await
     };
-    let _ = std::fs::remove_file(&incoming);
     match staged {
         Ok(Ok(version)) => {
             tracing::info!(%version, "system update verified; the device writes it and restarts into it");
@@ -482,12 +504,40 @@ async fn install_system_update(State(app): State<App>, body: axum::body::Body) -
     }
 }
 
+/// A system update being received (`system-update/incoming.part`, hundreds of megabytes), with
+/// the maintenance lock. Dropping it removes the file and then releases the lock, so an upload
+/// that breaks off leaves nothing behind (even when the request's future is simply dropped
+/// mid-stream) and the next upload cannot start before the clean-up is done. Staging moves the
+/// file away first, so after a successful stage there is nothing left to remove.
+struct IncomingUpdate {
+    path: std::path::PathBuf,
+    /// Released after `drop` has removed the file (fields drop after `Drop::drop` runs).
+    _busy: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl IncomingUpdate {
+    /// Creates (or truncates) the file an upload is received into at `path`.
+    fn create(
+        path: std::path::PathBuf,
+        busy: tokio::sync::OwnedMutexGuard<()>,
+    ) -> std::io::Result<(std::fs::File, Self)> {
+        let file = std::fs::File::create(&path)?;
+        Ok((file, IncomingUpdate { path, _busy: busy }))
+    }
+}
+
+impl Drop for IncomingUpdate {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// `POST /api/assets/cleanup`: removes pictures nothing uses (or counts them first).
 async fn clean_up_pictures(
     State(app): State<App>,
     axum::Json(request): axum::Json<sursum_protocol::PictureCleanupRequest>,
 ) -> Response {
-    match app.state.clean_up_pictures(request.dry_run).await {
+    match app.state.clean_up_pictures(request.dry_run, app.uploads.clone()).await {
         Some(cleanup) => axum::Json(cleanup).into_response(),
         None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
@@ -596,8 +646,27 @@ async fn restore_backup(State(app): State<App>, body: axum::body::Body) -> Respo
     if !app.maintenance.supervised {
         return refuse(RestoreRefusal::NotSupervised);
     }
-    let _busy = app.maintenance.busy.lock().await;
+    // Asked, never queued: a remote waiting minutes behind an update upload helps nobody. The
+    // lock is owned so it can outlive this request until the restart (below).
+    let Ok(busy) = app.maintenance.busy.clone().try_lock_owned() else {
+        return refuse(RestoreRefusal::Busy);
+    };
     let data_dir = app.data_dir.clone();
+    // A system update about to restart the device, or one on trial (whose rollback would put the
+    // database copied before it back), would undo or race the restore.
+    let system = app.maintenance.system.clone();
+    let updating = {
+        let data_dir = data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            system.status(&data_dir).is_some_and(|status| status.installing || status.on_trial)
+        })
+        .await
+    };
+    match updating {
+        Ok(false) => {}
+        Ok(true) => return refuse(RestoreRefusal::Busy),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
     let mut upload = match crate::device_backup::TemporaryFile::new(&data_dir) {
         Ok(upload) => upload,
         Err(error) => {
@@ -618,14 +687,16 @@ async fn restore_backup(State(app): State<App>, body: axum::body::Body) -> Respo
             return refuse(RestoreRefusal::Failed);
         }
     }
+    let uploads = app.uploads.clone();
     let staged = tokio::task::spawn_blocking(move || {
         std::io::Seek::rewind(upload.file())
             .map_err(|error| crate::device_backup::RestoreError::Failed(error.into()))?;
-        crate::device_backup::stage(&data_dir, upload.file())
+        // The lock goes along, so a dropped request releases it only once staging is done.
+        crate::device_backup::stage(&data_dir, upload.file(), &uploads).map(|summary| (summary, busy))
     })
     .await;
     match staged {
-        Ok(Ok(summary)) => {
+        Ok(Ok((summary, busy))) => {
             tracing::info!(
                 songs = summary.songs,
                 sets = summary.sets,
@@ -633,9 +704,13 @@ async fn restore_backup(State(app): State<App>, body: axum::body::Body) -> Respo
             );
             let restart = app.maintenance.restart.clone();
             tokio::spawn(async move {
+                // Nothing else may start (another restore, a system update) between this answer
+                // and the exit: the lock is held until the process ends.
+                let _busy = busy;
                 // Let the answer reach the remote first.
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 restart.notify_one();
+                std::future::pending::<()>().await;
             });
             axum::Json(RestoreOutcome::Restored { summary }).into_response()
         }
@@ -731,6 +806,7 @@ async fn merge_library(
         Err(UploadError::Storage(_)) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
     let dry_run = query.dry_run;
+    let uploads = app.uploads.clone();
     // Read the documents; store the pictures first (unless trying), so sets never point at a
     // picture that is not there yet.
     let read = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
@@ -740,7 +816,7 @@ async fn merge_library(
             crate::library::missing_pictures(&incoming, &data_dir)
         } else {
             std::io::Seek::rewind(upload.file())?;
-            crate::library::store_pictures(&mut *upload.file(), &data_dir)?
+            crate::library::store_pictures(&mut *upload.file(), &data_dir, &uploads)?
         };
         Ok((incoming, pictures))
     })
@@ -802,8 +878,14 @@ async fn keep_version(
 }
 
 /// `POST /api/songs/preview`: the slides a draft would produce (nothing is saved).
-async fn preview_song(axum::Json(draft): axum::Json<sursum_protocol::SongDraft>) -> Response {
-    axum::Json(crate::editor::preview(&draft)).into_response()
+async fn preview_song(
+    State(app): State<App>,
+    axum::Json(draft): axum::Json<sursum_protocol::SongDraft>,
+) -> Response {
+    match app.state.preview(draft).await {
+        Some(preview) => axum::Json(preview).into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 /// `POST /api/songs/save`: saves a new or edited song.
@@ -855,37 +937,72 @@ fn socket(
         .on_upgrade(move |socket| ws::session(socket, app.state, role, guard))
 }
 
-async fn screen_index(State(app): State<App>) -> Response {
-    serve::<ScreenAssets>(&app, "index.html").await.unwrap_or_else(|| html_response(SCREEN_FALLBACK))
+async fn screen_index(State(app): State<App>, request: HeaderMap) -> Response {
+    serve::<ScreenAssets>(&app, "index.html", &request)
+        .await
+        .unwrap_or_else(|| html_response(SCREEN_FALLBACK))
 }
 
-async fn screen_asset(State(app): State<App>, Path(path): Path<String>) -> Response {
-    serve::<ScreenAssets>(&app, &path).await.unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+async fn screen_asset(State(app): State<App>, Path(path): Path<String>, request: HeaderMap) -> Response {
+    serve::<ScreenAssets>(&app, &path, &request)
+        .await
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
-async fn remote_index(State(app): State<App>) -> Response {
-    serve::<RemoteAssets>(&app, "index.html").await.unwrap_or_else(|| {
+async fn remote_index(State(app): State<App>, request: HeaderMap) -> Response {
+    serve::<RemoteAssets>(&app, "index.html", &request).await.unwrap_or_else(|| {
         (StatusCode::SERVICE_UNAVAILABLE, "The remote app is not built. Run `just build`.").into_response()
     })
 }
 
-async fn remote_asset(State(app): State<App>, Path(path): Path<String>) -> Response {
-    serve::<RemoteAssets>(&app, &path).await.unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+async fn remote_asset(State(app): State<App>, Path(path): Path<String>, request: HeaderMap) -> Response {
+    serve::<RemoteAssets>(&app, &path, &request)
+        .await
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
-/// Serves an embedded file. `index.html` is never cached (it names the hashed assets); the
-/// hashed assets Trunk produces are cached for a long time.
-async fn serve<A: Embed>(app: &App, path: &str) -> Option<Response> {
+/// Serves an embedded file of one of the apps, compressed when the request accepts it.
+async fn serve<A: Embed>(app: &App, path: &str, request: &HeaderMap) -> Option<Response> {
     let file = A::get(path)?;
     if cfg!(feature = "e2e-hooks") && app.wasm_delay_ms > 0 && path.ends_with(".wasm") {
         tokio::time::sleep(std::time::Duration::from_millis(app.wasm_delay_ms)).await;
     }
+    embedded_response::<precompressed::AppCopies>(path, file, request)
+}
+
+/// The answer for an embedded file: its copy from `C` in a coding the request accepts, or the
+/// file as it is. `index.html` is never cached (it names the hashed assets); the hashed assets
+/// Trunk produces are cached for a long time. A file that has copies says `Vary:
+/// Accept-Encoding`, so a cache never hands a brotli copy to a client that asked for gzip. A
+/// request that refuses the file as it is and every coding it has gets 406 Not Acceptable (no
+/// browser sends that).
+fn embedded_response<C: Embed>(path: &str, file: EmbeddedFile, request: &HeaderMap) -> Option<Response> {
+    // Several header lines are one comma-separated list (RFC 9110 §5.3).
+    let accept_encoding = request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(",");
+    let Some(chosen) = precompressed::choose::<C>(&file.metadata.sha256_hash(), file.data, &accept_encoding)
+    else {
+        let offered = "Available as it is (identity), gzip or br; Accept-Encoding refused all of them.\n";
+        let mut response = (StatusCode::NOT_ACCEPTABLE, offered).into_response();
+        response.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        return Some(response);
+    };
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let cache = if path == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" };
-    let mut response = file.data.into_owned().into_response();
+    let mut response = chosen.body.into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).ok()?);
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    if let Some(encoding) = chosen.encoding {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding.token()));
+    }
+    if chosen.varies {
+        headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    }
     Some(response)
 }
 
@@ -893,7 +1010,6 @@ fn html_response(body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
-/// Rejects clients outside loopback and private networks (unless configured otherwise).
 /// The header the remote sends with file uploads. Pages on other sites cannot add a custom header
 /// without a CORS preflight, which this server never grants, so they cannot post files here even
 /// while no PIN is set (raw bodies would otherwise pass as "simple" cross-site requests).
@@ -909,10 +1025,14 @@ async fn require_upload_header(request: Request, next: Next) -> Response {
 
 /// Answers only to host names this device can have: IP addresses, `localhost`, `*.local` (mDNS)
 /// and configured names. A page on the internet that re-points its own name to the device (DNS
-/// rebinding) arrives with its own name in `Host` and is refused.
+/// rebinding) arrives with its own name in `Host` and is refused, and so is a `Host` that is not
+/// plain ASCII (no host name this device answers to has other bytes). A request without `Host`
+/// (HTTP/1.0) cannot come from a browser page and passes.
 async fn known_host(State(app): State<App>, request: Request, next: Next) -> Response {
-    let host = request.headers().get(header::HOST).and_then(|value| value.to_str().ok());
-    if host.is_none_or(|host| host_allowed(host, &app.allowed_hosts)) {
+    let host = request.headers().get(header::HOST);
+    let allowed =
+        host.is_none_or(|host| host.to_str().is_ok_and(|host| host_allowed(host, &app.allowed_hosts)));
+    if allowed {
         next.run(request).await
     } else {
         tracing::warn!(?host, "refused a request for an unknown host name");
@@ -934,6 +1054,7 @@ fn host_allowed(host: &str, allowed: &[String]) -> bool {
         || allowed.iter().any(|allowed| allowed.eq_ignore_ascii_case(&name))
 }
 
+/// Rejects clients outside loopback and private networks (unless configured otherwise).
 async fn local_network_only(
     State(app): State<App>,
     ConnectInfo(Connection { peer, .. }): ConnectInfo<Connection>,
@@ -962,6 +1083,173 @@ fn is_local(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A few files standing in for an app (`tests/web`) ...
+    #[derive(Embed)]
+    #[folder = "tests/web"]
+    struct TestWeb;
+
+    /// ... and their copies, made by `build.rs` like the apps' ones.
+    #[derive(Embed)]
+    #[folder = "$OUT_DIR/precompressed-test"]
+    struct TestCopies;
+
+    const SCRIPT: &str = "app-0123456789abcdef.js";
+
+    /// The answer for `path` to a request with this `Accept-Encoding` (none for `None`).
+    async fn fetch(path: &str, accept_encoding: Option<&str>) -> (HeaderMap, Vec<u8>) {
+        fetch_with_lines(path, accept_encoding.as_slice()).await
+    }
+
+    /// The answer for `path` to a request with one `Accept-Encoding` line per item.
+    async fn fetch_with_lines(path: &str, accept_encoding: &[&str]) -> (HeaderMap, Vec<u8>) {
+        let mut request = HeaderMap::new();
+        for value in accept_encoding {
+            request.append(header::ACCEPT_ENCODING, HeaderValue::from_str(value).unwrap());
+        }
+        let file = TestWeb::get(path).unwrap();
+        let response = embedded_response::<TestCopies>(path, file, &request).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers().clone();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (headers, body.to_vec())
+    }
+
+    fn decode(encoding: Option<&HeaderValue>, body: &[u8]) -> Vec<u8> {
+        let mut decoded = Vec::new();
+        match encoding.map(|value| value.to_str().unwrap()) {
+            None => decoded.extend_from_slice(body),
+            Some("br") => {
+                std::io::Read::read_to_end(&mut brotli::Decompressor::new(body, 4096), &mut decoded).unwrap();
+            }
+            Some("gzip") => {
+                std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(body), &mut decoded).unwrap();
+            }
+            Some(other) => panic!("unexpected Content-Encoding {other}"),
+        }
+        decoded
+    }
+
+    #[tokio::test]
+    async fn each_client_gets_the_coding_it_accepts() {
+        let original = TestWeb::get(SCRIPT).unwrap().data.into_owned();
+        for (accept, expected) in [
+            (Some("gzip, deflate, br"), Some("br")),
+            // What Chromium and the Android WebView send over plain HTTP.
+            (Some("gzip, deflate"), Some("gzip")),
+            (Some("br;q=0.5, gzip"), Some("gzip")),
+            (Some("identity"), None),
+            (Some("br;q=0, gzip;q=0"), None),
+            (None, None),
+        ] {
+            let (headers, body) = fetch(SCRIPT, accept).await;
+            let encoding = headers.get(header::CONTENT_ENCODING);
+            assert_eq!(encoding.map(|value| value.to_str().unwrap()), expected, "for {accept:?}");
+            if expected.is_some() {
+                assert!(body.len() < original.len(), "a copy is smaller than the file");
+            }
+            assert_eq!(decode(encoding, &body), original, "decoded, it is the file for {accept:?}");
+            assert_eq!(headers[header::CONTENT_TYPE], "text/javascript", "the file's type, not the coding's");
+            assert_eq!(headers[header::VARY], "accept-encoding", "for {accept:?}");
+            assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+        }
+    }
+
+    #[tokio::test]
+    async fn several_accept_encoding_lines_are_read_as_one_list() {
+        let (headers, _) = fetch_with_lines(SCRIPT, &["deflate", "gzip"]).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        let (headers, _) = fetch_with_lines(SCRIPT, &["*", "br;q=0"]).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip", "brotli was refused on the second line");
+        let (headers, body) = fetch_with_lines(SCRIPT, &["br;q=0", "gzip;q=0"]).await;
+        assert!(headers.get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(body, TestWeb::get(SCRIPT).unwrap().data.as_ref());
+    }
+
+    /// The status, the headers and the body for `path` and this `Accept-Encoding`.
+    async fn status_of(path: &str, accept_encoding: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = HeaderMap::new();
+        request.insert(header::ACCEPT_ENCODING, HeaderValue::from_str(accept_encoding).unwrap());
+        let response = embedded_response::<TestCopies>(path, TestWeb::get(path).unwrap(), &request).unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, headers, body.to_vec())
+    }
+
+    #[tokio::test]
+    async fn refusing_the_file_as_it_is_still_gets_an_accepted_copy() {
+        let (status, headers, _) = status_of(SCRIPT, "gzip, identity;q=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        let (status, headers, _) = status_of(SCRIPT, "br, *;q=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_ENCODING], "br");
+    }
+
+    #[tokio::test]
+    async fn refusing_everything_available_is_not_acceptable() {
+        for accept in ["identity;q=0, *;q=0", "*;q=0", "deflate, identity;q=0", "zstd, *;q=0"] {
+            let (status, headers, body) = status_of(SCRIPT, accept).await;
+            assert_eq!(status, StatusCode::NOT_ACCEPTABLE, "for {accept:?}");
+            assert_eq!(headers[header::VARY], "accept-encoding");
+            assert!(headers.get(header::CONTENT_ENCODING).is_none());
+            assert!(String::from_utf8(body).unwrap().contains("gzip"), "the answer names what there is");
+        }
+        // A file without copies has only itself to offer.
+        let (status, _, _) = status_of("short.txt", "gzip, identity;q=0").await;
+        assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
+        let (status, _, body) = status_of("short.txt", "gzip, identity;q=0.5").await;
+        assert_eq!((status, body.as_slice()), (StatusCode::OK, b"ok\n".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn the_page_is_compressed_and_still_never_cached() {
+        let (headers, body) = fetch("index.html", Some("gzip")).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(headers[header::VARY], "accept-encoding");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html");
+        let page = decode(headers.get(header::CONTENT_ENCODING), &body);
+        assert!(page.starts_with(b"<!doctype html>"));
+    }
+
+    #[tokio::test]
+    async fn a_file_compression_would_not_shrink_goes_out_as_it_is() {
+        let (headers, body) = fetch("short.txt", Some("gzip, deflate, br")).await;
+        assert!(headers.get(header::CONTENT_ENCODING).is_none());
+        assert!(headers.get(header::VARY).is_none(), "the answer does not depend on the request");
+        assert_eq!(body, b"ok\n");
+    }
+
+    #[test]
+    fn an_incoming_update_is_removed_before_its_lock_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let path = dir.path().join("incoming.part");
+        let (file, incoming) =
+            IncomingUpdate::create(path.clone(), lock.clone().try_lock_owned().unwrap()).unwrap();
+        drop(file);
+        assert!(path.exists() && lock.try_lock().is_err(), "the upload holds the lock");
+        drop(incoming);
+        assert!(!path.exists(), "a broken-off upload leaves nothing behind");
+        assert!(lock.try_lock().is_ok(), "and the next one may start");
+    }
+
+    #[test]
+    fn a_staged_update_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let path = dir.path().join("incoming.part");
+        let (mut file, incoming) =
+            IncomingUpdate::create(path.clone(), lock.try_lock_owned().unwrap()).unwrap();
+        std::io::Write::write_all(&mut file, b"an update").unwrap();
+        drop(file);
+        // What `SystemUpdates::stage` does with a good upload.
+        let ready = dir.path().join("ready.sursum-system");
+        std::fs::rename(&path, &ready).unwrap();
+        drop(incoming);
+        assert_eq!(std::fs::read(&ready).unwrap(), b"an update");
+    }
 
     #[test]
     fn local_addresses_are_recognized() {

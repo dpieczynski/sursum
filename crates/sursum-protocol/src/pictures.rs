@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Removing pictures nothing uses any more (admin, on request): uploaded posters stay on the
+//! Removing pictures nothing uses any more (on request): uploaded posters stay on the
 //! device after their item or set is gone, and only the operator knows when they are done.
 
 use serde::{Deserialize, Serialize};

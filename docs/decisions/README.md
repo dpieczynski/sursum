@@ -20,7 +20,7 @@ supersedes the old one instead of editing it.
 | [0012](0012-display-power-cec-pjlink.md) | Display power control via HDMI-CEC, PJLink fallback (both built) |
 | [0013](0013-immutable-ab-image.md) | Immutable A/B device image (rpi-image-gen), the image stands; its signed app bundles are superseded by ADR 0022, its cage and Chromium kiosk by ADR 0027 |
 | [0014](0014-rust-frontend-leptos.md) | Rust frontend: Leptos 0.8 CSR, Trunk, shared protocol/slide crates, WebDriver tests; no Dioxus |
-| [0015](0015-screen-engine-portability.md) | Screen portability to WPE WebKit: API contract and blocking WPE tests (since 2026-11-25 on 2.54 with headless MiniBrowser from Debian forky; cog removed); the cog image variant was withdrawn |
+| [0015](0015-screen-engine-portability.md) | Screen portability to WPE WebKit: API contract and blocking WPE tests (since 2026-11-25 on 2.54 with headless MiniBrowser from Debian forky; cog removed); the cog image variant was withdrawn; its cross-engine fit test is replaced by ADR 0031 |
 | [0016](0016-operator-and-admin-mode.md) | Rights by pairing with the PIN, revocation, hardening (its admin mode is superseded by ADR 0024) |
 | [0017](0017-remote-three-views.md) | The remote: three views (Msza, Zestaw, Ustawienia) around a fixed live area |
 | [0018](0018-whole-device-backup.md) | Whole-device backup (`.sursum-backup`) and restore from the remote, credentials stay on the device |
@@ -35,3 +35,6 @@ supersedes the old one instead of editing it.
 | [0027](0027-wpe-replaces-chromium.md) | WPE WebKit's MiniBrowser on DRM replaces Chromium under cage: no compositor, our trixie rebuild of 2.54, the kiosk starts once the server answers (supersedes ADR 0009's engine choice) |
 | [0028](0028-pairing-survives-a-new-address.md) | Proposed: a tablet's pairing survives a new device address: a random server identity kept like the PIN, `GET /api/identity`, and a proof bound to the address before the Android launcher moves its cookie |
 | [0029](0029-android-launcher.md) | Proposed: a thin Android launcher (WebView, no domain logic) opens the remote; the browser stays supported; Google Play from the verified account with our own signing key, which also signs APKs outside Play (reverses plan §11.2's "option E") |
+| [0030](0030-no-wall-clock-decisions.md) | Nothing depends on the wall clock being right: ordering and expiry use counters, row order or the monotonic clock; backups are numbered, not dated |
+| [0031](0031-text-fitting-on-the-server.md) | Text fitting on the server: font size and, in the fallback, line breaks from the bundled font's glyph metrics (harfrust), sent with every deck; browsers only draw (amends ADR 0015's cross-engine test and `FitReport`) |
+| [0033](0033-microsoft-store-msix.md) | The Windows program through the Microsoft Store as a full-trust MSIX package (the Store signs it; the plain `.exe` stays unsigned); the library in `%USERPROFILE%\Sursum`; a message box when WebView2 is missing |

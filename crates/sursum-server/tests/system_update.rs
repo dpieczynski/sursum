@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use sursum_protocol::{InstallOutcome, InstallRefusal, UpdateStatus};
+use std::time::Duration;
+
+use sursum_protocol::{InstallOutcome, InstallRefusal, RestoreOutcome, RestoreRefusal, UpdateStatus};
 use sursum_server::{Config, Platform, RunningServer};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -123,5 +125,70 @@ async fn off_the_image_there_is_no_system_to_update() {
     assert_eq!(status(&server).await.system, None);
     let refused = upload(&server, b"anything").await;
     assert_eq!(refused, InstallOutcome::Refused { reason: InstallRefusal::NotSupervised });
+    server.stop().await.unwrap();
+}
+
+async fn download_backup(server: &RunningServer) -> Vec<u8> {
+    let mut stream = TcpStream::connect(server.addr).await.unwrap();
+    stream.write_all(b"GET /api/backup HTTP/1.0\r\nHost: localhost\r\n\r\n").await.unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    let split = response.windows(4).position(|window| window == b"\r\n\r\n").expect("a complete answer");
+    assert!(response.starts_with(b"HTTP/1.0 200"), "{}", String::from_utf8_lossy(&response[..split]));
+    response[split + 4..].to_vec()
+}
+
+async fn restore(server: &RunningServer, backup: &[u8]) -> RestoreOutcome {
+    let head = format!(
+        "POST /api/backup/restore HTTP/1.1\r\nHost: localhost\r\nX-Sursum-Upload: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        backup.len()
+    );
+    serde_json::from_str(&request(server, &head, backup).await).unwrap()
+}
+
+#[tokio::test]
+async fn no_backup_is_restored_while_a_system_update_installs() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = key();
+    let server = start(dir.path(), &key).await;
+    let backup = download_backup(&server).await;
+    let update = system_update(dir.path(), &key, "v2");
+    assert_eq!(upload(&server, &update).await, InstallOutcome::Installed { version: "v2".into() });
+    // The device is about to restart into v2 (and may roll back to the database copied before
+    // it): a restore staged now would race that restart.
+    assert_eq!(restore(&server, &backup).await, RestoreOutcome::Refused { reason: RestoreRefusal::Busy });
+    assert!(!dir.path().join("data/restore").exists(), "nothing staged");
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_upload_that_breaks_off_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = key();
+    let server = start(dir.path(), &key).await;
+    let incoming = dir.path().join("data/system-update/incoming.part");
+    let mut stream = TcpStream::connect(server.addr).await.unwrap();
+    let head = "POST /api/system/update HTTP/1.1\r\nHost: localhost\r\nX-Sursum-Upload: 1\r\nContent-Length: 500000000\r\n\r\n";
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&vec![0; 3 << 20]).await.unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::metadata(&incoming).map_or(0, |metadata| metadata.len()) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(started.is_ok(), "the upload is being received");
+    // The remote's tablet goes to sleep mid-upload.
+    drop(stream);
+    let removed = tokio::time::timeout(Duration::from_secs(5), async {
+        while incoming.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(removed.is_ok(), "the partial upload stays on the card");
+    // And the next upload is not blocked by the one that broke off.
+    let update = system_update(dir.path(), &key, "v2");
+    assert_eq!(upload(&server, &update).await, InstallOutcome::Installed { version: "v2".into() });
     server.stop().await.unwrap();
 }

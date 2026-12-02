@@ -4,7 +4,7 @@
 
 use sursum_protocol::{NextStep, Overlay, RemoteState, Slide, SlideBody, SlidePart};
 
-use crate::messages::{Msg, pl, section_title};
+use crate::messages::{Msg, next_slide_of, pl, section_title, slide_of};
 
 /// What the congregation sees right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,7 @@ pub fn live_position(state: &RemoteState) -> Option<String> {
     }
     let slide = live.deck.slides.get(live.slide_index as usize)?;
     let count = live.deck.slides.len();
-    let counter = format!("{} {} z {count}", pl(Msg::SlideOf), live.slide_index + 1);
+    let counter = slide_of(live.slide_index as usize + 1, count);
     let numbered_page = matches!(slide.part, SlidePart::Page { .. });
     Some(match slide_name(slide).filter(|_| !numbered_page) {
         Some(name) => format!("{name} · {counter}"),
@@ -161,7 +161,7 @@ pub fn next_caption(state: &RemoteState) -> NextCaption {
                 .program
                 .live
                 .as_ref()
-                .map(|live| format!("→ {} z {}", live.slide_index + 2, live.deck.slides.len()))
+                .map(|live| next_slide_of(live.slide_index as usize + 2, live.deck.slides.len()))
                 .unwrap_or_default();
             caption(text, Tone::Normal)
         }
@@ -187,20 +187,14 @@ fn next_item_heading(state: &RemoteState) -> Option<String> {
     })
 }
 
-/// Whether "Wstecz" can do anything: not before the first slide of the first item.
+/// Whether "Wstecz" can do anything (the server says so).
 pub fn can_go_back(state: &RemoteState) -> bool {
-    let Some(live) = &state.program.live else { return false };
-    live.gap || live.slide_index > 0 || live_number(state).is_none_or(|number| number > 1)
+    state.steps.prev
 }
 
-/// Whether the previous and the next item exist.
+/// Whether "previous item" and "next item" can do anything (the server says so).
 pub fn item_steps(state: &RemoteState) -> (bool, bool) {
-    let count = state.active_set.as_ref().map_or(0, |set| set.items.len() as u32);
-    match live_number(state) {
-        Some(number) => (number > 1, number < count),
-        // Nothing live (or the live item was removed): "next item" starts the set.
-        None => (false, count > 0),
-    }
+    (state.steps.prev_item, state.steps.next_item)
 }
 
 #[cfg(test)]
@@ -219,7 +213,6 @@ mod tests {
     fn deck(item: &str, title: &str) -> Deck {
         Deck {
             deck_id: DeckId::from(item),
-            fit_group: item.into(),
             item_id: ItemId::from(item),
             title: title.into(),
             slides: vec![
@@ -230,6 +223,10 @@ mod tests {
         }
     }
 
+    fn fit() -> TextFit {
+        TextFit { font_px: 80, wrapped: None }
+    }
+
     fn state(live: Option<(&str, u32, bool)>, next_step: NextStep) -> RemoteState {
         let program = ScreenState {
             rev: Rev(1),
@@ -237,8 +234,8 @@ mod tests {
                 deck: deck(item, "Barka"),
                 slide_index,
                 gap,
+                fit: fit(),
             }),
-            upcoming: None,
             overlay: Overlay::None,
             transition_ms: 0,
             layout: ScreenLayout { content: Rect::SCENE, masks: vec![] },
@@ -256,7 +253,12 @@ mod tests {
         RemoteState {
             rev: Rev(1),
             program,
-            next: Some(LiveSlide { deck: deck("i2", "Pan kiedyś stanął"), slide_index: 0, gap: false }),
+            next: Some(LiveSlide {
+                deck: deck("i2", "Pan kiedyś stanął"),
+                slide_index: 0,
+                gap: false,
+                fit: fit(),
+            }),
             active_set: Some(SetView {
                 set_id: SetId::from("s"),
                 name: "Msza".into(),
@@ -270,6 +272,7 @@ mod tests {
             screen_profile: ScreenProfile::default(),
             screen_connected: true,
             next_step,
+            steps: AvailableSteps::default(),
             end_of_item: EndOfItem::Gap,
             songs_to_review: 0,
             church: None,
@@ -324,13 +327,14 @@ mod tests {
     }
 
     #[test]
-    fn steps_stop_at_the_ends_of_the_set() {
-        let first = state(Some(("i1", 0, false)), NextStep::Slide);
-        assert!(!can_go_back(&first));
-        assert_eq!(item_steps(&first), (false, true));
-        let second = state(Some(("i2", 0, false)), NextStep::Slide);
-        assert!(can_go_back(&second));
-        assert_eq!(item_steps(&second), (true, false));
-        assert_eq!(item_steps(&state(None, NextStep::Start)), (false, true));
+    fn the_step_buttons_follow_the_server() {
+        let mut ghost = state(Some(("removed", 0, false)), NextStep::Item);
+        assert!(!can_go_back(&ghost));
+        assert_eq!(item_steps(&ghost), (false, false));
+        // A removed live item with items before it: the server says "previous item" works,
+        // although the remote cannot find the live item's number in the set.
+        ghost.steps = AvailableSteps { prev: true, prev_item: true, next_item: false };
+        assert!(can_go_back(&ghost));
+        assert_eq!(item_steps(&ghost), (true, false));
     }
 }

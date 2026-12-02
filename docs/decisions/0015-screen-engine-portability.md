@@ -83,3 +83,9 @@ for 2.54) until the device's packages are rebuilt from the new version and the c
 them (which ADR 0027 wants anyway for security fixes); a broken forky can break the image build
 too. MiniBrowser needs `libwpebackend-fdo-1.0-1`, which the package does not
 declare, here as on the device. WebKit disables its bubblewrap sandbox inside the container.
+
+## Amendment (2026-12-02): font sizes come from the server
+ADR 0031 moves text fitting to the server, so no engine measures text any more. Point 2's
+cross-engine test (WPE and Chromium fit the same song to the same size) and the `FitReport`
+fallback are replaced by a test that text drawn at the server's size fits on the screen and in the
+preview, on every engine the harness runs. The API contract of point 1 stays.

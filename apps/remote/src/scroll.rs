@@ -14,7 +14,9 @@ where
     E::Output: JsCast + Clone + 'static,
 {
     request_animation_frame(move || {
-        let Some(container) = container.get_untracked() else { return };
+        // The list may be gone by the next frame (a tab switch, the editor opening): its node
+        // reference is disposed then, and reading it would panic.
+        let Some(container) = container.try_get_untracked().flatten() else { return };
         let container: web_sys::Element = container.unchecked_into();
         let Ok(Some(target)) = container.query_selector(selector) else { return };
         let (frame, rect) = (container.get_bounding_client_rect(), target.get_bounding_client_rect());

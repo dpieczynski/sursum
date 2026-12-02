@@ -23,8 +23,9 @@ struct Deleted {
     was_active: bool,
 }
 
-/// The sets kept by the server.
-#[derive(Debug, Default)]
+/// The sets kept by the server. `Clone` lets the state actor change a copy and keep it only
+/// once the change is stored.
+#[derive(Debug, Default, Clone)]
 pub struct SetStore {
     sets: Vec<ServiceSet>,
     active: Option<SetId>,
@@ -56,6 +57,12 @@ impl SetStore {
     /// A set by id.
     pub fn get(&self, set_id: &SetId) -> Option<&ServiceSet> {
         self.sets.iter().find(|set| &set.id == set_id)
+    }
+
+    /// The set holding an item. Item ids are unique across sets (a copied set gets new ids), so
+    /// this finds the set a live item came from even after another set became active.
+    pub fn holding(&self, item_id: &ItemId) -> Option<&ServiceSet> {
+        self.sets.iter().find(|set| set.items.iter().any(|item| &item.id == item_id))
     }
 
     /// Every picture used by a set, including the set whose deletion and the item whose removal

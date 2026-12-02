@@ -47,16 +47,19 @@ A local OpenSong 3.4.8 installation (2026-11-16, structure only): the set root `
   with the header as label. Case-insensitive.
 - Presentation tokens resolve case-insensitively; `C1` ≡ `C` and `V1` ≡ `V`; unknown → warning.
 - `;` comments are dropped; `.` lines are chords attached to the next lyric line (positions kept,
-  not displayed); a line starting with another character is kept with a warning.
+  not displayed); a line starting with another character is kept with a warning, except `|`.
 - `||` forces a new slide; `|` breaks the line; empty fragments are dropped (so a trailing `|`
-  adds nothing).
+  adds nothing). Either may start a line (no warning): a `||` line is a slide break.
+- `---` alone on a line is an optional break: a verse too long for one slide is split there first.
+- Empty sections (no lyric line) are dropped entirely: a presentation naming one gets a warning,
+  and an empty repeat of a section adds no slide break.
 - Numbered lines (`1 …`, `2 …`) inside a section become verses `<kind>1`, `<kind>2`, sharing the
   chord line above them. ⚠ Inferred from OpenSong usage; not seen in the sample library.
 - Duplicate section headers are merged with a slide break and a warning (custom ones too).
 - An element that should appear once but appears twice with different text: the first is
-  used, with a warning.
-- Encoding: BOM, then the declared encoding, then UTF-8, then windows-1250 (with a warning).
-  Bytes invalid in the file's encoding become U+FFFD, with a warning.
+  used, with a warning. Empty elements do not count: `<title/>` before `<title>X</title>` is `X`.
+- Encoding (songs and sets): BOM, then the declared encoding, then UTF-8, then windows-1250 (with
+  a warning). Bytes invalid in the file's encoding become U+FFFD, with a warning.
 - Song ids derive from the path inside `Songs/`, so re-importing updates instead of duplicating.
 - **Sets** (`Sets/<file>`, read from the folder next to `Songs/` or from the uploaded ZIP): the set
   name is the `name` attribute, else the file name. Song groups are found in the library by
@@ -109,7 +112,7 @@ The remote's editor accepts more than OpenSong, so nobody has to learn the marku
   starting with "Ref.", "Ref:", "Ref", "Refren", "R." or "R:" is the refrain, and a block that is
   only such a marker repeats it there (the presentation order is then generated, unless one is
   typed under "Zaawansowane"). "Most:" or "Bridge" starts a bridge. A leading verse number
-  ("1. ", "2) ") is dropped.
+  ("1. ", "2) ") is dropped. A line of only `---` stays an optional break.
 - **Markup**: as above, but lyric lines may omit the leading space; it is added before parsing.
   Songs without chords are shown in the editor without those spaces.
 
