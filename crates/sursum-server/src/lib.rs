@@ -27,7 +27,6 @@ pub mod service;
 pub mod sets;
 pub mod signing;
 pub mod system_update;
-pub mod typeface;
 pub mod ws;
 
 use std::net::SocketAddr;

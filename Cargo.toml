@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/screen", "apps/remote", "e2e"]
+members = ["crates/*", "apps/remote", "e2e"]
 # Native crates only. The apps are built for wasm32 by Trunk (`just build`).
 default-members = [
     "crates/sursum-protocol",
     "crates/sursum-core",
     "crates/sursum-formats",
     "crates/sursum-server",
+    "crates/sursum-font",
+    "crates/sursum-screen",
     "e2e",
 ]
 
@@ -27,6 +29,7 @@ sursum-formats = { path = "crates/sursum-formats" }
 sursum-slide = { path = "crates/sursum-slide" }
 sursum-client = { path = "crates/sursum-client" }
 sursum-server = { path = "crates/sursum-server" }
+sursum-font = { path = "crates/sursum-font" }
 
 # Shared
 serde = { version = "1.0.229", features = ["derive"] }
@@ -57,6 +60,13 @@ encoding_rs = "0.8.44"
 harfrust = "0.16.2"
 wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
 
+# The native screen (ADR 0032): a software rasteriser, DRM/KMS, and fetching pictures.
+tiny-skia = "0.12.0"
+drm = "0.15.0"
+hyper = { version = "1.12.0", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http-body-util = "0.1.5"
+
 # Frontend (wasm32)
 leptos = { version = "0.8.23", features = ["csr"] }
 wasm-bindgen = "0.2.130"
@@ -65,7 +75,6 @@ js-sys = "0.3.107"
 web-sys = "0.3.107"
 console_error_panic_hook = "0.1.7"
 gloo-timers = { version = "0.4.1", features = ["futures"] }
-futures-channel = "0.3.34"
 
 # Tests
 insta = { version = "1.49.0", features = ["json"] }
@@ -90,9 +99,27 @@ semicolon_if_nothing_returned = "warn"
 lto = true
 codegen-units = 1
 
-# Small WebAssembly for the screen and the remote.
-[profile.release.package.sursum-screen]
-opt-level = "z"
+# The native screen draws every frame of a crossfade in software; unoptimised, a debug build
+# (tests, `just e2e`) would take far longer than a frame for it.
+[profile.dev.package.sursum-screen]
+opt-level = 2
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.harfrust]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
 
+# Small WebAssembly for the remote.
 [profile.release.package.sursum-remote]
 opt-level = "z"

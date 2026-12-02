@@ -8,9 +8,8 @@
 [display_power]
 backend = "cec"
 
-# Restart the kiosk when no screen has been connected for 11 s (grace_s, the server's default;
-# 60 s after start): a dead web process, which MiniBrowser does not restart, or a hung page that
-# systemd's Restart=always does not see. The request file is acted
-# on by sursum-kiosk-restart.path.
+# Restart the screen (sursum-kiosk.service) when no screen has been connected for 11 s (grace_s,
+# the server's default; 60 s after start): a screen that hangs without exiting, which systemd's
+# Restart=always does not see. The request file is acted on by sursum-kiosk-restart.path.
 [screen_guard]
 restart_command = ["touch", "/run/sursum/restart-kiosk"]

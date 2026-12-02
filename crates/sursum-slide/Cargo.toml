@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sursum-slide"
-description = "Slide rendering shared by the sursum screen and the remote preview (Leptos)."
+description = "Slide rendering for the sursum remote's previews and calibration panel (Leptos)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,18 +13,15 @@ publish.workspace = true
 sursum-protocol.workspace = true
 leptos.workspace = true
 wasm-bindgen.workspace = true
-wasm-bindgen-futures.workspace = true
-js-sys.workspace = true
-gloo-timers.workspace = true
-futures-channel.workspace = true
-futures-util.workspace = true
 web-sys = { workspace = true, features = [
-    "Animation", "CssStyleDeclaration", "Document", "DomRectReadOnly", "Element", "FontFaceSet",
-    "HtmlElement", "HtmlImageElement", "ResizeObserver", "ResizeObserverEntry", "Window",
+    "Document", "DomRectReadOnly", "Element", "HtmlElement", "ResizeObserver", "ResizeObserverEntry", "Window",
 ] }
 
 [dev-dependencies]
 wasm-bindgen-test.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+gloo-timers.workspace = true
 
 [lints]
 workspace = true

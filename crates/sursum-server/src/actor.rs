@@ -576,7 +576,7 @@ impl AppState {
             end_of_item,
             transition_ms: config.transition_ms,
             rules: SlideRules::default(),
-            typeface: crate::typeface::load().context("reading the bundled slide font")?,
+            typeface: sursum_font::bundled().context("reading the bundled slide font")?,
             fits: RefCell::new(HashMap::new()),
             boot_id: platform.boot_id(),
             database,

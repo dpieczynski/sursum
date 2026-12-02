@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Saves screenshots of the screen and the remote for a quick visual check:
-//! `cargo run -p sursum-e2e --example screenshots -- <output-dir>` (needs a WebDriver server).
+//! Saves screenshots of the screen (`sursum-screen`, offscreen) and the remote for a quick
+//! visual check: `cargo run -p sursum-e2e --example screenshots -- <output-dir>` (needs a
+//! WebDriver server and the screen built).
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use sursum_e2e::{Browser, Server, wait_for_slide};
+use sursum_e2e::{Browser, Screen, Server, wait_for_slide};
 use sursum_protocol::Command;
 
 #[tokio::main]
@@ -20,8 +21,7 @@ async fn main() -> anyhow::Result<()> {
     let zone = sursum_e2e::profile_with_zone(48, sursum_protocol::Rect::new(1500, 0, 420, 1080));
     server.remote("calibration").await?.command(zone).await?;
     let browser = Browser::from_env();
-    let screen = browser.open(1920, 1080).await?;
-    screen.goto(server.url("/screen/")).await?;
+    let screen = Screen::start(server.addr).await?;
     let remote_page = browser.open(1280, 900).await?;
     remote_page.goto(server.url("/remote/")).await?;
 
@@ -30,7 +30,7 @@ async fn main() -> anyhow::Result<()> {
     remote.command(Command::Next).await?;
     wait_for_slide(&screen, "c#").await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
-    screen.screenshot(&output.join("screen.png")).await?;
+    screen.frame().ok_or_else(|| anyhow::anyhow!("no screen frame"))?.save(output.join("screen.png"))?;
     remote_page.screenshot(&output.join("remote.png")).await?;
     // The search sheet.
     remote_page.find(thirtyfour::By::Css("[data-testid=search]")).await?.click().await?;
@@ -63,7 +63,10 @@ async fn main() -> anyhow::Result<()> {
     remote_page.find(thirtyfour::By::Css("[data-testid=calibrate]")).await?.click().await?;
     remote_page.find(thirtyfour::By::Css("[data-testid=calibrate-start]")).await?.click().await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
-    screen.screenshot(&output.join("screen-calibration.png")).await?;
+    screen
+        .frame()
+        .ok_or_else(|| anyhow::anyhow!("no screen frame"))?
+        .save(output.join("screen-calibration.png"))?;
     remote_page.screenshot(&output.join("calibration.png")).await?;
     remote.command(Command::Calibrate { on: false }).await?;
     // A tablet held upright.
@@ -72,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     portrait.screenshot(&output.join("remote-portrait.png")).await?;
     portrait.quit().await?;
-    screen.quit().await?;
+    drop(screen);
     remote_page.quit().await?;
     println!("saved to {}", output.display());
     Ok(())

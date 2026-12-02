@@ -17,7 +17,7 @@ they cannot drift apart within one build.
 
 | Who | May |
 |---|---|
-| anyone on the LAN | `/screen/`, `/ws/screen`, `/assets/{id}`, `/api/session`, `/api/pair`, `/api/setup` (only while no PIN is set), `/healthz`, `/healthz/trial` (503 unless the state actor answers within 2 s and the kiosk's screen is connected; the system update's trial checks it), `/licenses` |
+| anyone on the LAN | `/ws/screen`, `/assets/{id}`, `/api/session`, `/api/pair`, `/api/setup` (only while no PIN is set), `/healthz`, `/healthz/trial` (503 unless the state actor answers within 2 s and the screen is connected; the system update's trial checks it), `/licenses` |
 | paired remote | everything else: `/ws/remote` and all its commands, `/api/songs*`, `/api/sets/{id}/versions`, `/api/assets`, `/api/assets/cleanup`, `/api/library/export`, `/api/library/merge`, `/api/import/opensong`, `/api/backup`, `/api/backup/restore`, `/api/update/status`, `/api/system/update`, `/api/devices`, `/api/devices/{id}/revoke` |
 
 There is one level of rights (ADR 0024): a paired remote may do everything. Without a PIN nobody
@@ -143,9 +143,10 @@ same stage scaled and use it unchanged. Renderers never measure text (ADR 0031).
 `sursum-protocol`.
 
 **Changing the snapshot types** (removing a field, or adding one without `#[serde(default)]`)
-raises `PROTOCOL_VERSION`: a screen page from the previous build cannot read the new snapshots,
-and the other version in `Welcome` makes it reload at once (see Reconnect). Without the raise it
-would keep its last slide and never notice. Pages from before `PROTOCOL_VERSION` 2 waited for a
+raises `PROTOCOL_VERSION`: a client from the previous build cannot read the new snapshots, and
+the other version in `Welcome` tells it so (see Reconnect). Without the raise it would keep its
+last state and never notice. The screen and the server come in one system image (ADR 0022), so on
+a device they always speak the same version. Pages from before `PROTOCOL_VERSION` 2 waited for a
 moment with no text on screen even then, so a device whose screen page is older needs one kiosk
 restart after the update (a system update or a reboot does it). Removed on
 2026-11-19: `ScreenState.theme`, `RemoteState.sections`, `ClientMsg::Log`; on 2026-11-20:
@@ -223,12 +224,11 @@ restart after a server restart, so clients apply every snapshot instead of compa
 
 `Hello` → `Welcome` + full snapshot. The screen compares `deck.deck_id` and the slide key with what
 it shows; if equal, it redraws nothing (no transition). Backoff 250 ms → 5 s with jitter; ping
-every 5 s; no pong for 15 s → reconnect. A different `protocol` or `build_id` in `Welcome` makes the
-page reload. With another `protocol` the server closes the socket right after `Welcome` and sends no
-snapshot, so the screen reloads at once (over the black background of its `index.html`, after
-`/healthz` answers). With the same `protocol` and another `build_id` snapshots keep coming, and the
-screen waits until nothing is visible to the congregation: no live slide, or black or the logo on
-top. The remote reloads at once in both cases.
+every 5 s; no pong for 15 s → reconnect. With another `protocol` the server closes the socket
+right after `Welcome` and sends no snapshot: the remote reloads at once, and the screen
+(`sursum-screen`, a native program that cannot reload itself, ADR 0032) turns black and keeps
+trying, since a slide it can no longer follow must not stay up. Another `build_id` with the same
+`protocol` makes the remote reload; the screen only logs it.
 
 ## Type notes
 
@@ -240,6 +240,6 @@ top. The remote reloads at once in both cases.
 - `insta` JSON snapshots of every message, every `Command` and `CmdOutcome` variant, both
   snapshots, the REST DTOs and every value of the codes the remote words guard the wire format
   (`crates/sursum-protocol/tests/wire.rs`; a new `Command` variant fails a test there until it
-  has a sample): after an update, a screen may still run old code until it reloads, so field
+  has a sample): after an update, a remote may still run old code until it reloads, so field
   renames must be deliberate.
 - The pseudo-code above is abridged; the Rust structs are authoritative.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sursum-e2e"
-description = "End-to-end WebDriver tests for sursum (run against the real server binary)."
+description = "End-to-end tests for sursum: the real server and screen binaries, remotes through WebDriver."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,13 +19,13 @@ serde_json.workspace = true
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
 image.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 zip.workspace = true
-# The server's own text measure, to compare with what each engine draws (ADR 0031).
+# The server's own text measure, to compare with what the remote's previews draw (ADR 0031).
 sursum-core.workspace = true
-sursum-server.workspace = true
-serde.workspace = true
+sursum-font.workspace = true
 
 [lints]
 workspace = true

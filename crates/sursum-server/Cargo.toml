@@ -14,7 +14,7 @@ name = "sursum-server"
 path = "src/main.rs"
 
 [features]
-# Test-only hooks for the WebDriver suite (e.g. delaying WebAssembly to check the first frame).
+# Test-only hooks for the end-to-end suite (e.g. speaking another protocol version).
 e2e-hooks = []
 
 [dependencies]
@@ -22,7 +22,7 @@ sursum-protocol.workspace = true
 sursum-core.workspace = true
 sursum-formats.workspace = true
 sha2.workspace = true
-wuff.workspace = true
+sursum-font.workspace = true
 uuid.workspace = true
 getrandom.workspace = true
 ed25519-dalek.workspace = true

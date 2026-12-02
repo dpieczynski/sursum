@@ -1,0 +1,109 @@
+# 0032 — A native screen renderer on KMS/DRM replaces WPE WebKit
+
+Status: **Proposed** (2026-12-02). Becomes Accepted, and then supersedes ADR 0027 (and the screen
+half of ADR 0015), only once the hardware check in
+[docs/native-screen-hardware-check.md](../native-screen-hardware-check.md) has passed on the pilot
+Pi 5. Until then the branch must not be merged: nothing here has run on a Pi.
+
+## Context
+The screen draws very little: black; centred white Lato Bold lines whose size and rows the server
+chooses (ADR 0031); now and then an uploaded picture or the parish logo (PNG, JPEG, WebP);
+black masks over exclusion zones (ADR 0008); a 250 ms opacity crossfade; the black/logo overlay;
+and, while someone calibrates, a test card. For that the device carries WPE WebKit's MiniBrowser
+on DRM (ADR 0027): Debian sid's 2.54 rebuilt for trixie (2.5–3.5 h per build, a workflow artifact
+that expires after 90 days, runtime dependencies the package forgets), a forky-based e2e image that
+breaks when sid moves on, a bash `wait-for-server` so the browser never shows its error page,
+~240 MB of kiosk memory, and 11 s (15.5 s measured) of black or logo when the web process dies,
+because MiniBrowser does not restart it and only the screen guard notices. The technology review of
+2026-12-02 (item B) proposed a native renderer. ADR 0031 has already moved text fitting to the
+server, so the screen no longer measures anything.
+
+Two native candidates were compared (versions and licences checked on crates.io and in the
+sources on 2026-12-02):
+
+| | Slint 1.19.1, LinuxKMS backend | Purpose-built: `drm` 0.15 + `tiny-skia` 0.12 + `harfrust` 0.16 |
+|---|---|---|
+| Licence | `GPL-3.0-only OR` two Slint licences; the royalty-free one excludes embedded use, so for us GPL-3.0-*only*, which would pin the device binary to GPLv3 | MIT / BSD-3-Clause / MIT (passes `cargo deny` as is) |
+| MSRV | 1.95 (workspace: 1.89) | ≤ 1.85 |
+| Rendering on the Pi 5 | FemtoVG or Skia over GBM/EGL (v3d), or its software renderer on dumb buffers; backend called experimental in its docs | software rasteriser into two DRM dumb buffers, page flips; no GPU, no Mesa |
+| Mode | the connector's *preferred* mode first, the CRTC's current mode only as a fallback (`select_default_mode`, as Weston): a 4K TV would get 4K30 over the kernel's forced 1080p60, as cage did | the CRTC's current mode (the kernel's `video=…@60D`), then the command line's `USERDEF` mode, then preferred |
+| Hotplug | display chosen once at start; no hotplug handling found in its LinuxKMS sources | checks every second that the CRTC still shows our buffer in our mode and sets it again if not; keeps looking while no display is connected |
+| System libraries | fontconfig always; libseat/libinput/libudev/xkbcommon unless features are trimmed | none beyond glibc (DRM through ioctls, no libdrm) |
+| Text | its own text stack and font loading | the server's own shaping (`sursum-font`, the same `harfrust` and font files as ADR 0031): rows are exactly as wide as the server measured |
+| Tests | needs its testing backend or a custom platform | `Stage` (pure, time passed in) + `Painter` (frame into memory): deterministic pixel tests in `cargo test` |
+| What it brings we do not need | a UI language, input, accessibility, widgets | — |
+
+## Decision
+The screen is a native Rust program, `sursum-screen` (`crates/sursum-screen`), a purpose-built
+renderer rather than Slint, running as its own unprivileged unit (`sursum-kiosk.service`, user
+`sursum-kiosk`, groups `video render`, localhost only, `Restart=always`, `RestartSec=200ms`, no
+start limit). It holds no logic (hard rule 1): it follows the same `/ws/screen` WebSocket as the web
+screen did (`Hello`, `Ping` every 5 s, reconnect after 15 s of silence, backoff 250 ms → 5 s plus
+jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
+
+- **Display**: the first DRM card with a connected connector; two XRGB8888 dumb buffers, black at
+  once (black from the process's first moment, at boot and after every restart); a page flip per
+  frame, so every frame appears whole at a vertical blank. The mode is the kernel's (ADR 0013's
+  `video=HDMI-A-1:1920x1080@60D`); another mode means another kernel command line, as before. If
+  the display is lost (a hotplug reset the CRTC, another program drew, DRM master went away) the
+  screen sets its mode again or reopens the card, checking once a second. When the process ends
+  the kernel removes its buffers: black.
+- **Drawing**: in software with `tiny-skia` (anti-aliased paths, bicubic picture scaling), the
+  1920×1080 stage scaled to the mode and centred. Text is shaped by `sursum-font` (the server's
+  `Typeface`, moved out of `sursum-core` into a crate both use) and its glyph outlines are filled;
+  layout mirrors the web slide (`pre` rows, line height 1.25, flex-centred, clipped to the content
+  rectangle). Pictures are `object-fit: contain` in the content rectangle; the logo is centred there
+  at most 60 % of it and never larger than itself; the test card matches `sursum-slide`'s.
+- **Semantics** (`stage.rs`), those of the web screen's `LayeredStage`: two opaque content layers;
+  only the newest snapshot matters (a new one finishes a running crossfade and starts from there);
+  the same slide again after a reconnect changes nothing; nothing live is black at once; the first
+  snapshot after start shows its overlay without a fade; black stays plain black, the logo stays
+  while its overlay fades out; masks above content, the overlay above masks, the test card above
+  everything; a picture or logo is fetched (`GET /assets/{id}`) and decoded before the snapshot that
+  needs it is shown, and a newer snapshot meanwhile replaces it unseen. A server of another protocol
+  version (it sends no snapshots) turns the screen black.
+- **Cost per frame**: each layer is rasterised once when it appears (≈ 25 ms for a text slide on an
+  x86 laptop); a crossfade frame only mixes two prepared layers, ≈ 1 ms on the same laptop. A Pi 5
+  core is several times slower; the hardware check measures it. Should it not keep 60 Hz, the
+  fallback is two KMS planes with the plane alpha property, which costs no CPU (not built).
+- **Removed** with WPE: `apps/screen` (the web screen; nothing else needs it: the desktop program
+  has no screen, ADR 0020, and development uses `sursum-screen --offscreen`), `/screen/` on the
+  server and its WebAssembly delay hook, `LayeredStage` and its browser helpers in `sursum-slide`
+  (the remote keeps `Stage`, `SlidePreview` and the calibration card), `deploy/kiosk/wait-for-server`
+  (the screen waits for the server by itself and is black meanwhile), the WPE packages in the
+  image layer, `.github/workflows/wpewebkit.yml`, `just wpe-debs` and its steps in `image.yml` and
+  `release.yml`, `e2e/wpe.Containerfile`, the WPE engine in the e2e harness and the WebDriver screen
+  suite (`e2e/tests/screen.rs`), whose checks moved to pixel tests in `cargo test`.
+- **Tests**: `crates/sursum-screen/tests/pixels.rs` (black first frame, text at the server's size
+  and centred, crossfade start and end states and a superseded crossfade, reconnect without a
+  transition, nothing live, the gap, masks, black over a slide and moving on under it, the logo and
+  its fade-out, pictures, a missing picture, the calibration card, a smaller mode) and
+  `tests/server.rs` against a stand-in server (black before any server, the last slide kept while
+  the server is down and no transition on reconnect, black after a server comes back with nothing
+  live or with another protocol, a picture shown only once decoded). The e2e remote tests watch the
+  real screen offscreen (`shown.json`, `frame.png`) instead of a browser page.
+
+## Consequences
+- The device no longer carries a browser engine: no self-built packages, no 90-day artifact, no
+  forky image, no WebKit security fixes to chase; the screen is one 4.4 MB binary (aarch64 release)
+  built with the server by `just cross-pi`.
+- A crash is back in 200 ms with black in between, instead of 11–15 s of black or logo. The screen
+  guard stays, for a screen that hangs; its 11 s default is unchanged (it could be shorter now).
+- Every renderer still draws the server's size; the screen now also shapes with the server's own
+  code, so its rows are exactly as wide as measured. ADR 0031's open question of one rendering
+  engine for the screen and every preview: this choice widens the gap it describes — the remote's
+  previews stay HTML (Blink, WebKitGTK) while the screen draws with tiny-skia, so anti-aliasing and
+  hinting differ (sizes and rows do not). If one engine everywhere is ever wanted, the natural route
+  is now previews rendered by the server with this same painter (it runs anywhere, offscreen), not
+  a browser on the device.
+- `sursum-slide` serves the remote only; the screen's drawing rules exist twice (the web stage for
+  previews, `sursum-screen` for the screen). The rule for which slide a live position shows is
+  checked against `sursum-slide`'s by a test, the rest by the pixel tests and the remote's e2e
+  tests.
+- Developers no longer see the screen in a browser: `just dev` runs it offscreen into
+  `target/screen/frame.png`, and the remote's live preview shows the same stage.
+- No video (M9) without more work: HEVC backgrounds would need V4L2 stateless decoding onto a KMS
+  plane, which WPE on Debian did not give for free either.
+- Not verified here, all in the hardware check: KMS on the Pi 5's vc4 with dumb buffers and page
+  flips, DRM master for an unprivileged unit, the kernel's forced mode kept, late display and HDMI
+  replug, frame time of a crossfade at 1080p60, memory over hours, boot to first frame, image size.

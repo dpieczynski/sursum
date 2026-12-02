@@ -7,18 +7,17 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use sursum_e2e::{
-    Browser, SCREEN_ROOT, Server, attribute, open_tab, shown_text, typed, wait_until, with_engine,
+    Browser, Screen, Server, open_tab, shown_text, typed, wait_until, with_engine, with_screen,
 };
 use thirtyfour::prelude::*;
 
 /// The remote on the Zestaw tab, a screen showing the first item.
 async fn with_sets(
-    test: impl AsyncFnOnce(&Server, &WebDriver, &WebDriver) -> anyhow::Result<()>,
+    test: impl AsyncFnOnce(&Server, &Screen, &WebDriver) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
     server.remote("organist").await?.command(sursum_protocol::Command::GoToItemNumber { number: 1 }).await?;
-    with_engine(Browser::Chromium, 640, 360, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 800, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             remote.query(By::Css("[data-testid=tab-zestaw]")).first().await?.wait_until().clickable().await?;
@@ -43,7 +42,7 @@ async fn item_count(remote: &WebDriver) -> usize {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn songs_are_added_from_a_search_that_stays_open() -> anyhow::Result<()> {
     with_sets(async |_, screen, remote| {
-        let key = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        let key = screen.attribute("data-slide-key");
         let search = remote.find(By::Css("[data-testid=sets-view] .search-input")).await?;
         search.send_keys("refren").await?;
         let add = remote.query(By::Css("[data-testid=add-song]")).first().await?;
@@ -72,7 +71,7 @@ async fn songs_are_added_from_a_search_that_stays_open() -> anyhow::Result<()> {
         create.click().await?;
         let title = remote.query(By::Css(".editor-form input")).first().await?;
         anyhow::ensure!(title.prop("value").await?.as_deref() == Some("zzzz brak"), "title not taken over");
-        anyhow::ensure!(attribute(screen, SCREEN_ROOT, "data-slide-key").await == key, "the screen changed");
+        anyhow::ensure!(screen.attribute("data-slide-key") == key, "the screen changed");
         Ok(())
     })
     .await
@@ -132,7 +131,7 @@ async fn the_song_card_shows_the_words_and_adds_the_song() -> anyhow::Result<()>
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn sets_are_created_renamed_switched_and_deleted() -> anyhow::Result<()> {
     with_sets(async |_, screen, remote| {
-        let key = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        let key = screen.attribute("data-slide-key");
         let name = async || {
             shown_text(&remote.find(By::Css("[data-testid=set-name]")).await?)
                 .await
@@ -183,7 +182,7 @@ async fn sets_are_created_renamed_switched_and_deleted() -> anyhow::Result<()> {
         })
         .await
         .context("undo did not bring the set back")?;
-        anyhow::ensure!(attribute(screen, SCREEN_ROOT, "data-slide-key").await == key, "the screen changed");
+        anyhow::ensure!(screen.attribute("data-slide-key") == key, "the screen changed");
         Ok(())
     })
     .await
@@ -339,7 +338,7 @@ async fn a_set_changed_in_two_places_is_reviewed_with_an_item_added_from_the_oth
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn a_set_is_copied_with_a_new_date_and_the_original_stays() -> anyhow::Result<()> {
     with_sets(async |_server, screen, remote| {
-        let before_screen = attribute(screen, SCREEN_ROOT, "data-deck-id").await;
+        let before_screen = screen.attribute("data-deck-id");
         let items = item_count(remote).await;
         remote.find(By::Css("[data-testid=copy-set]")).await?.click().await?;
         let sheet = remote.query(By::Css("[data-testid=set-name-sheet]")).first().await?;
@@ -367,7 +366,7 @@ async fn a_set_is_copied_with_a_new_date_and_the_original_stays() -> anyhow::Res
         anyhow::ensure!(date == "29.11.2026", "{date}");
         anyhow::ensure!(item_count(remote).await == items, "the copy has the same items");
         anyhow::ensure!(
-            attribute(screen, SCREEN_ROOT, "data-deck-id").await == before_screen,
+            screen.attribute("data-deck-id") == before_screen,
             "copying a set never changes the screen"
         );
         remote.find(By::Css("[data-testid=change-set]")).await?.click().await?;

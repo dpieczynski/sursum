@@ -9,11 +9,11 @@ two layers of ours.
 |---|---|
 | `config/sursum.yaml` | the build config: Pi 5, partition sizes, host name `sursum`, admin user `admin` (SSH key only) |
 | `layer/sursum-device.yaml` | the server in the read-only system (ADR 0022), its user and unit, `/var/lib/sursum` shared by both slots, Avahi (`sursum.local`), nftables, hardware watchdog, 64M journal, silent black boot, Ethernet only |
-| `layer/sursum-kiosk.yaml` | the screen (ADR 0027): WPE WebKit's MiniBrowser on DRM from our rebuilt packages (`just wpe-debs`), the kiosk user and unit, the wait for the server |
+| `layer/sursum-kiosk.yaml` | the screen (ADR 0032): `sursum-screen` built for the Pi, drawing on KMS/DRM; the kiosk user and unit |
 | `build.Containerfile` | a Debian trixie build host with the pinned rpi-image-gen, for podman |
 
-Units and the kiosk's wait script are not copied here: the layers install them from
-`deploy/systemd/` and `deploy/kiosk/`, so there is one copy of each.
+Units are not copied here: the layers install them from `deploy/systemd/` and `deploy/kiosk/`, so
+there is one copy of each.
 
 ## Building
 
@@ -21,7 +21,7 @@ Units and the kiosk's wait script are not copied here: the layers install them f
 just image
 ```
 
-This builds the server for the Pi with the public update key compiled in (needs the update keys,
+This builds the server (with the public update key compiled in) and the screen for the Pi (needs the update keys,
 see [docs/releasing.md](../docs/releasing.md)), takes the administrator's SSH public key from
 `SURSUM_SSH_PUBKEY` (a file, default `~/.ssh/id_ed25519.pub`, the key itself, or `none` for an
 image nobody can log in to, as releases are; it is written to `target/image/`, never into the
@@ -49,16 +49,17 @@ kernel for it).
   and `/persistent` (ext4), which `sursum-grow-persistent` grows to fill the card before its
   first mount. Everything writable is on `/persistent`; `/var` is
   per slot, and `/var/lib/sursum` is shared by both slots, so the database, pictures and
-  settings survive a system update. The server is part of each system slot
-  (`/usr/lib/sursum/sursum-server`, ADR 0022).
+  settings survive a system update. The server and the screen are part of each system slot
+  (`/usr/lib/sursum/sursum-server`, `/usr/lib/sursum/sursum-screen`, ADR 0022).
 - **First boot**: the empty `/var/lib/sursum` is copied from the image, the server starts, and the
   first remote that opens `http://sursum.local/` sets the PIN and names the church.
-- **Screen**: black from power-on (no rainbow, kernel logo, console or cursor) until the page shows
-  the parish logo. The display runs at 1920×1080 at 60 Hz: `video=HDMI-A-1:1920x1080@60D` in the
-  kernel command line keeps HDMI0 on even without a display, and the browser keeps that mode (it
-  draws on DRM directly, with no compositor), also after a hotplug.
+- **Screen**: black from power-on (no rainbow, kernel logo, console or cursor) until the screen
+  shows the parish logo. The display runs at 1920×1080 at 60 Hz: `video=HDMI-A-1:1920x1080@60D` in
+  the kernel command line keeps HDMI0 on even without a display, and the screen keeps that mode (it
+  draws on KMS/DRM directly, with no compositor, and sets it again after a hotplug; ADR 0032, to
+  be checked on the Pi).
 - **Network**: Ethernet with DHCP; Wi-Fi and Bluetooth are switched off in `config.txt`. The
-  firewall accepts HTTP and SSH from private addresses only, plus mDNS, DHCP and ping. The kiosk
+  firewall accepts HTTP and SSH from private addresses only, plus mDNS, DHCP and ping. The screen
   itself may reach localhost only.
 - **Display power and screen guard**: `/etc/sursum/config.toml` (image defaults; the device's own
   `/var/lib/sursum/config.toml` wins) switches the TV on and to standby over HDMI-CEC and lets the
@@ -85,12 +86,7 @@ kernel for it).
 - **Read the journal from the card**: the journal is persistent, so it holds every boot that
   reached systemd. Put the card into a Linux laptop, mount the `persistent` partition read-only
   and run `journalctl -D <mount>/log/journal --list-boots`, then `-b -1` and so on.
-- **The WPE WebKit packages**: `just image` needs them in `target/wpe-debs`; `just wpe-debs`
-  fetches the latest successful build of `.github/workflows/wpewebkit.yml` on main started by a
-  push or by hand (`just wpe-debs any` also takes a pull request's, for a trial image;
-  `just wpe-debs <run id>` that run). The artifact expires after 90 days: run that workflow on
-  main again before then.
 - **A diagnostic image**: `just image y` builds an image that shows the firmware's rainbow
-  screen and the kernel's and systemd's messages on the screen (until the kiosk takes it) instead
+  screen and the kernel's and systemd's messages on the screen (until the screen takes it) instead
   of a black boot (layer variable `sursum.diagnostic_boot`). It is otherwise identical; never ship
   it to a church.

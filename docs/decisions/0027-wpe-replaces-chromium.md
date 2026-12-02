@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-11-25). Supersedes the engine choice of ADR 0009 and closes its WPE-on-DRM
 spike (amendment of 2026-11-19); ADR 0015's API contract stays and now describes the shipped
-engine.
+engine. ADR 0032 (Proposed, 2026-12-02) would replace this engine with a native screen once its
+hardware check passes on the pilot Pi.
 
 ## Context
 The spike of ADR 0009's amendment ran on the pilot Pi 5 on 2026-11-24/25: an image of v0.3.0 with

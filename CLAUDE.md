@@ -1,9 +1,10 @@
 # sursum — guidance for Claude
 
 Offline church lyrics display. A Raspberry Pi 5 next to the projector runs one Rust binary
-(`sursum-server`) that holds all state and serves two embedded Leptos (CSR, WebAssembly) apps:
-the **screen** (WPE WebKit kiosk on DRM, read-only; ADR 0027) and the **remote** (Android tablet,
-Linux/Windows PC). The same server also runs at home inside the desktop program `sursum`
+(`sursum-server`) that holds all state and serves the embedded **remote**, a Leptos (CSR,
+WebAssembly) app (Android tablet, Linux/Windows PC); beside it the **screen** (`sursum-screen`,
+read-only) draws the server's snapshots straight onto KMS/DRM (ADR 0032, *Proposed*: until the
+pilot Pi's hardware check passes, `main` still has the WPE WebKit screen of ADR 0027). The same server also runs at home inside the desktop program `sursum`
 (Windows, Linux; ADR 0020) for preparing songs. Out of scope: iPad, macOS, a Windows PC driving
 the projector (ADR 0023). Everything is Rust; there is no Node/npm. Two churches of one parish are the
 first users (Tulce, Gowarzewo). License: GPL-3.0-or-later.
@@ -24,10 +25,12 @@ decisions of 2026-11-19; most are built, and its unchecked items are what is sti
 | `crates/sursum-formats` | OpenSong import (songs and sets) and the editor's plain-text form; OpenLyrics export is not built |
 | `crates/sursum-server` | binary and library: axum, WebSocket, SQLite, auth, embedded frontend, display power, system updates, backups, platform |
 | `crates/sursum-desktop` | binary `sursum` (ADR 0020): the server library on loopback plus one window (WebView2 through `tao`/`wry` on Windows, `gtk4`/`webkit6` on Linux); the window has no features |
-| `crates/sursum-slide` | **shared** Leptos slide rendering for screen and remote preview (`Stage`, `LayeredStage`, `SlidePreview`, the fixed text style `THEME`); draws the server's font size, measures nothing |
-| `crates/sursum-client` | **shared** Leptos WebSocket client (reconnect, heartbeat, status signal); the apps keep their own state |
-| `apps/screen`, `apps/remote` | Leptos CSR apps built with Trunk |
-| `e2e/` | WebDriver tests (thirtyfour) against the real binary |
+| `crates/sursum-font` | **shared** native: the bundled Lato Bold and its shaping (`Typeface`), used by the server's text fitting and the screen's drawing, so both measure alike |
+| `crates/sursum-screen` | binary `sursum-screen` (ADR 0032): follows `/ws/screen` and draws on KMS/DRM in software (tiny-skia); `stage` (crossfade/overlay rules, pure), `paint`, `output` (KMS, offscreen); pixel tests |
+| `crates/sursum-slide` | Leptos slide rendering for the remote's previews and calibration panel (`Stage`, `SlidePreview`, `CalibrationPattern`, the fixed text style `THEME`); draws the server's font size, measures nothing |
+| `crates/sursum-client` | Leptos WebSocket client of the remote (reconnect, heartbeat, status signal) |
+| `apps/remote` | Leptos CSR app built with Trunk |
+| `e2e/` | end-to-end tests against the real server and screen binaries, the remote through WebDriver (thirtyfour) |
 | `image/` | device image (rpi-image-gen config and layers; immutable A/B, ADR 0013) |
 | `deploy/` | units and kiosk files the image installs (`systemd/`, `kiosk/`) |
 | `library/public-domain/` | starter library of public-domain hymns in OpenSong format (`just library-zip`) |
@@ -44,14 +47,14 @@ decisions of 2026-11-19; most are built, and its unchecked items are what is sti
 
 1. **All logic lives on the server** (parsing, slide splitting, order, navigation, program and
    preview, search, editor validation, screen layout, font sizes and line breaks, ADR 0031).
-   Browsers only draw; they never measure text.
-   Shared wasm crates share **data** (`sursum-protocol`) and **drawing** (`sursum-slide`),
-   never domain logic — even though Rust would make that easy.
+   Browsers and the screen only draw; they never measure text to decide anything.
+   Shared crates share **data** (`sursum-protocol`), **drawing** (`sursum-slide`) and the
+   **font** (`sursum-font`), never domain logic — even though Rust would make that easy.
 2. **`sursum-protocol` stays data-only**: serde types, no Leptos, no tokio, no logic; it must
    compile for both the native and the `wasm32-unknown-unknown` target.
 3. **The screen never shows anything but content, black or logo**: no error UI, no cursor, no
-   network resources, black background inline in `apps/screen/index.html` `<head>`. The one
-   exception is the calibration test card while someone is calibrating (ADR 0008).
+   text of its own, no network resources but the local server; black from its first frame. The
+   one exception is the calibration test card while someone is calibrating (ADR 0008).
 4. **Editing the set never changes the program.** The live deck is a frozen copy; see ADR 0005.
 5. **No copyrighted song texts** in the repo, tests, docs or commit messages. Fixtures are
    public-domain or synthetic and listed in `fixtures/LICENSES.md`. Real libraries stay in `/local/`.

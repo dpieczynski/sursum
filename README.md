@@ -4,8 +4,8 @@ Offline song-lyrics display for churches: a small appliance (Raspberry Pi 5 next
 shows lyrics to the congregation, and a one-hand remote in a tablet or PC browser controls it.
 
 > **Status: pre-alpha.** Runs on a pilot Raspberry Pi 5 from its own device image (signed updates
-> from the remote, with automatic rollback) and on a Linux PC with the screen and
-> the remote in browsers; not yet used in a service. A desktop program (`sursum`, ADR 0020) lets
+> from the remote, with automatic rollback) and on a Linux PC with the remote in a browser and
+> the screen offscreen; not yet used in a service. A desktop program (`sursum`, ADR 0020) lets
 > parishioners prepare songs at home and bring them to the church as a file; its Windows build
 > starts, the rest of the first run is still to be checked. Supported: Android tablets and
 > Linux/Windows PCs as remotes, Windows and Linux for the desktop program (ADR 0023). See
@@ -16,18 +16,19 @@ shows lyrics to the congregation, and a one-hand remote in a tablet or PC browse
 - The congregation only ever sees lyrics, black or a logo: no windows, cursors, errors or white flashes.
 - What is on screen (the *program*) is separate from editing the set. Reordering or removing songs
   during a service never changes the screen until the operator moves on.
-- The remote preview is the same rendering component as the screen.
+- The remote preview draws the same stage, font and sizes as the screen.
 - Works fully offline on a local network and survives sudden power loss.
 - Imports songs and sets from OpenSong.
 
 ## Architecture in one paragraph
 
 Everything is written in Rust. A single binary (`sursum-server`: axum, tokio, SQLite) holds all
-state and logic. It serves two web apps written with Leptos (client-side rendering, compiled to
-WebAssembly with Trunk) and embedded in the binary: the **screen** (WPE WebKit kiosk on the
-Pi, read-only) and the **remote** (tablet or PC browser). Server and apps share the protocol
-types (`sursum-protocol`) and the apps share the slide renderer (`sursum-slide`), so the remote
-preview is the same component as the screen. Details: [docs/architecture.md](docs/architecture.md).
+state and logic. It serves the **remote** (tablet or PC browser), a web app written with Leptos
+(client-side rendering, compiled to WebAssembly with Trunk) and embedded in the binary. The
+**screen** on the Pi is a second small program, `sursum-screen`, that draws the server's
+snapshots straight onto the display through KMS/DRM (ADR 0032, still to be checked on the Pi;
+`main` has a WPE WebKit kiosk). They share the protocol types (`sursum-protocol`) and the font
+code (`sursum-font`), and the remote's preview draws the same stage as the screen. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
@@ -38,10 +39,11 @@ development packages (the desktop program's Linux window), and podman for the br
 exact versions are pinned in `.github/workflows/ci.yml`. No Node or npm.
 
 ```sh
-just build                       # web apps (Trunk) + release server with the apps embedded
+just build                       # the remote (Trunk) + release server with it embedded, and the screen
 target/release/sursum-server --data-dir sursum-data --listen 127.0.0.1:8080
-# screen: http://127.0.0.1:8080/screen/   remote: http://127.0.0.1:8080/remote/
-just dev                         # server + both apps with auto-reload (:8080, :8081, :8082)
+target/release/sursum-screen --server 127.0.0.1:8080 --offscreen target/screen   # frame.png
+# remote: http://127.0.0.1:8080/remote/
+just dev                         # server, the remote with auto-reload (:8080, :8081), the screen offscreen
 just desktop                     # the desktop program target/release/sursum (Linux: GTK 4, WebKitGTK 6.0 dev packages)
 just test && just lint
 just browsers-image && just browsers && just e2e

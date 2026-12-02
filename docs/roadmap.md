@@ -483,6 +483,14 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
   removed, `PROTOCOL_VERSION` 3. The new end-to-end test passes with the screen on Chromium and
   WPE 2.54 and the remote on Chromium and WebKitGTK (every row within 0.005 % of the server's
   width). ⚠ Not yet seen on the pilot Pi: WPE on its DRM platform (the tests use the headless one)
+- [ ] A native screen replaces WPE WebKit (ADR 0032, Proposed; stacked on the line above):
+  `sursum-screen` draws on KMS/DRM dumb buffers with a software rasteriser (tiny-skia) and the
+  server's own shaping (`sursum-font`, moved out of `sursum-core`), same WebSocket, same
+  crossfade/overlay rules; pixel tests in `cargo test` replace the WPE WebDriver screen suite; the
+  e2e remote tests watch it offscreen. Removed: `apps/screen`, `/screen/`, `LayeredStage`,
+  `wait-for-server`, the WPE packages, `wpewebkit.yml`, `just wpe-debs`, `e2e/wpe.Containerfile`.
+  aarch64 build 4.4 MB. ⚠ Not run on a Pi yet: must not be merged before
+  [the hardware check](native-screen-hardware-check.md) passes on the pilot Pi
 
 ## Later
 

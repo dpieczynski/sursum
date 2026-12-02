@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 const SERVER_CRATES: &str = include_str!("../assets/licenses-server.html");
 const WEB_CRATES: &str = include_str!("../assets/licenses-web.html");
+const SCREEN_CRATES: &str = include_str!("../assets/licenses-screen.html");
 const LATO_LICENSE: &str = include_str!("../../../assets/fonts/OFL-Lato.txt");
 const WEBVIEW2_LICENSE: &str = include_str!("../assets/webview2-sdk-license.txt");
 
@@ -25,7 +26,8 @@ option) any later version. It is distributed WITHOUT ANY WARRANTY; see \
 <a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">the GNU General Public License</a>. Source code: \
 <a href=\"https://github.com/dpieczynski/sursum\">github.com/dpieczynski/sursum</a>.</p>\
 <h2>Server and desktop program: third-party Rust crates</h2>{SERVER_CRATES}\
-<h2>Screen and remote: third-party Rust crates</h2>{WEB_CRATES}\
+<h2>Screen: third-party Rust crates</h2>{SCREEN_CRATES}\
+<h2>Remote: third-party Rust crates</h2>{WEB_CRATES}\
 <h2>Fonts</h2><p>Lato by Łukasz Dziedzic, SIL Open Font License 1.1:</p><pre>{}</pre>\
 <h2>Desktop program on Windows: WebView2 loader</h2><p>Microsoft WebView2 SDK, BSD 3-Clause \
 License:</p><pre>{}</pre></body></html>",
@@ -48,6 +50,7 @@ mod tests {
         assert!(PAGE.contains("SIL OPEN FONT LICENSE"));
         assert!(PAGE.contains("tokio"), "server crate notices missing");
         assert!(PAGE.contains("leptos"), "web app crate notices missing");
+        assert!(PAGE.contains("tiny-skia"), "screen crate notices missing");
         assert!(PAGE.contains("Microsoft Corporation"), "WebView2 SDK license missing");
         assert!(PAGE.contains("href=\"/remote/\""), "no way back to the remote");
     }

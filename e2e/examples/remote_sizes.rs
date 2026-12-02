@@ -39,8 +39,7 @@ async fn main() -> anyhow::Result<()> {
     remote.command(Command::DisplayPower { action: sursum_protocol::PowerAction::On }).await?;
     let browser = Browser::from_env();
     // A connected screen, so the pictures show no "screen missing" banner.
-    let screen = browser.open(640, 360).await?;
-    screen.goto(server.url("/screen/")).await?;
+    let screen = sursum_e2e::Screen::start(server.addr).await?;
     for (name, width, height) in SIZES {
         let page = browser.open(width, height).await?;
         page.goto(server.url("/remote/")).await?;
@@ -54,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
         }
         page.quit().await?;
     }
-    screen.quit().await?;
+    drop(screen);
     println!("saved to {}", output.display());
     Ok(())
 }

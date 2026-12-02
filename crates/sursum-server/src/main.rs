@@ -40,9 +40,6 @@ struct Args {
     /// `sursum` program does this itself; the flag lets the browser tests reach the same mode.
     #[arg(long, hide = true)]
     library: bool,
-    /// Test-only: delay serving WebAssembly (needs the `e2e-hooks` feature).
-    #[arg(long, default_value_t = 0, hide = true)]
-    wasm_delay_ms: u64,
     /// Test-only: speak another protocol version on the WebSocket, like a server from another
     /// release (needs the `e2e-hooks` feature).
     #[cfg(feature = "e2e-hooks")]
@@ -158,7 +155,6 @@ async fn main() -> anyhow::Result<()> {
         config.listen = listen;
     }
     config.allowed_origins.extend(args.allow_origins);
-    config.wasm_delay_ms = args.wasm_delay_ms;
     #[cfg(feature = "e2e-hooks")]
     if let Some(protocol) = args.protocol_version {
         config.protocol_version = protocol;
@@ -268,7 +264,7 @@ fn run_system_task(task: &SystemTask, data_dir: &std::path::Path) -> anyhow::Res
 }
 
 /// Up to three minutes (by the clock, however long each check takes) for the server to answer
-/// /healthz/trial (its state actor answers and the kiosk's screen page is connected) and the kiosk
+/// /healthz/trial (its state actor answers and the screen is connected) and the kiosk
 /// unit to run, then both must stay so for 30 s (six checks 5 s apart).
 fn healthy_for_a_while(server: &str) -> bool {
     let healthy = || {

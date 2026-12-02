@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use harfrust::{Buffer, Direction, Font, Script, ShapeOptions, ShapePlan, ShaperFont};
+pub use sursum_font::Typeface;
 use sursum_protocol::{Deck, LINE_HEIGHT_PERMILLE, Rect, SlideBody, TextFit};
 
 /// Smallest font size the fitter chooses, in scene pixels: still readable from the back pew.
@@ -22,112 +22,6 @@ pub const MAX_FONT_PX: u32 = 120;
 /// glyph advances and box widths its own way; the end-to-end test that text drawn at the chosen
 /// size does not overflow measured the engines against this fitter (ADR 0031).
 pub const WIDTH_MARGIN_PERMILLE: u32 = 10;
-
-/// What a [`Typeface`] could not read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum TypefaceError {
-    #[error("font file {index} is not a font (sfnt) file")]
-    NotAFont { index: usize },
-    #[error("a typeface needs at least one font file")]
-    NoFaces,
-}
-
-/// The font slide text is drawn with, as the browsers have it: one face per font file of the
-/// family (the bundled Lato comes as subsets, each covering some characters).
-pub struct Typeface {
-    faces: Vec<Face>,
-}
-
-struct Face {
-    font: Font,
-    units_per_em: f64,
-    /// The characters the face has a glyph for, looked up for every character measured.
-    coverage: HashSet<u32>,
-    /// How to shape with this face, built once: every text it draws is Latin (the bundled
-    /// subsets hold no other script), laid out left to right.
-    plan: ShapePlan,
-}
-
-impl Typeface {
-    /// Reads the faces from sfnt (TrueType/OpenType) bytes. A character is measured with the
-    /// first face whose character map has it, so where two files' maps overlap, list first the
-    /// face a browser takes those characters from (the one whose `@font-face` `unicode-range`
-    /// covers them).
-    ///
-    /// # Errors
-    /// [`TypefaceError`] when a file is not a font or no file is given.
-    pub fn new(files: impl IntoIterator<Item = Vec<u8>>) -> Result<Self, TypefaceError> {
-        let faces = files
-            .into_iter()
-            .enumerate()
-            .map(|(index, bytes)| {
-                let font = Font::new(bytes, 0).ok_or(TypefaceError::NotAFont { index })?;
-                let units_per_em = f64::from(font.units_per_em().max(1));
-                let coverage = font.charmap().unicodes().map(|(character, _)| character).collect();
-                let plan = ShapePlan::new(&font, Direction::LeftToRight, Some(Script::LATIN), None, &[]);
-                Ok(Face { font, units_per_em, coverage, plan })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if faces.is_empty() {
-            return Err(TypefaceError::NoFaces);
-        }
-        Ok(Typeface { faces })
-    }
-
-    /// The advance width of `text` drawn on one row, in ems (multiply by the font size for
-    /// pixels). Each run of characters is shaped (kerning, ligatures) with the face a browser
-    /// would take it from; like in a browser, there is no kerning between runs of two faces.
-    /// A character no face has is drawn by the browser in a fallback font the server does not
-    /// know: it counts one em, wider than nearly any glyph, so the text is never too large.
-    pub fn width_em(&self, text: &str) -> f64 {
-        // `white-space: pre` keeps tabs; a tab stop is at most eight spaces away.
-        let text = text.replace('\t', "        ");
-        let mut width = 0.0;
-        let mut run_start = 0;
-        let mut run_face = None;
-        for (index, character) in text.char_indices() {
-            let face = self.face_for(character);
-            if face != run_face {
-                width += self.run_width(run_face, &text[run_start..index]);
-                run_start = index;
-                run_face = face;
-            }
-        }
-        width + self.run_width(run_face, &text[run_start..])
-    }
-
-    /// The first face that has a glyph for `character`; `None` for a character none has.
-    fn face_for(&self, character: char) -> Option<usize> {
-        self.faces.iter().position(|face| face.coverage.contains(&u32::from(character)))
-    }
-
-    fn run_width(&self, face: Option<usize>, run: &str) -> f64 {
-        if run.is_empty() {
-            return 0.0;
-        }
-        let Some(face) = face.map(|index| &self.faces[index]) else {
-            return run.chars().filter(|character| !is_invisible(*character)).count() as f64;
-        };
-        let shaper = ShaperFont::new(&face.font);
-        let mut buffer = Buffer::new();
-        buffer.push_str(run);
-        buffer.set_direction(Direction::LeftToRight);
-        buffer.set_script(Some(Script::LATIN));
-        if harfrust::shape(&shaper, &mut buffer, ShapeOptions::new().plan(Some(&face.plan))).is_err() {
-            // Shaping fails only for fonts it cannot handle; count one em per character then.
-            return run.chars().count() as f64;
-        }
-        let units: i64 = buffer.glyph_positions().iter().map(|position| i64::from(position.x_advance)).sum();
-        units as f64 / face.units_per_em
-    }
-}
-
-/// Characters a browser draws with no width even without a glyph: format controls such as a
-/// zero-width space, a byte order mark from an imported file or a soft hyphen.
-fn is_invisible(character: char) -> bool {
-    character.is_control()
-        || matches!(character, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}')
-}
 
 /// The largest size in `[min, max]` for which `fits` holds, by binary search.
 ///
@@ -243,15 +137,8 @@ mod tests {
     use super::*;
     use sursum_protocol::{DeckId, ItemId, Slide, SlideKey, SlidePart};
 
-    /// Lato Bold as the server reads it (`sursum_server::typeface`): the latin file first.
-    static LATO: LazyLock<Typeface> = LazyLock::new(|| {
-        let file = |bytes: &[u8]| wuff::decompress_woff2(bytes).expect("a valid WOFF2 file");
-        Typeface::new([
-            file(include_bytes!("../../../assets/fonts/lato-latin-700-normal.woff2")),
-            file(include_bytes!("../../../assets/fonts/lato-latin-ext-700-normal.woff2")),
-        ])
-        .expect("the bundled fonts")
-    });
+    /// Lato Bold as the server reads it (`sursum_font::bundled`).
+    static LATO: LazyLock<Typeface> = LazyLock::new(|| sursum_font::bundled().expect("the bundled fonts"));
 
     const SCENE: Rect = Rect::new(48, 48, 1824, 984);
 
@@ -409,17 +296,6 @@ mod tests {
         let rows = &fit.wrapped.expect("rows")[0];
         assert_eq!(rows[0], " ");
         assert_eq!(rows[1..].join(" "), long);
-    }
-
-    #[test]
-    fn characters_both_subsets_have_come_from_the_latin_file_as_in_a_browser() {
-        // The files' character maps overlap only where `slide.css` gives the characters to the
-        // latin file (its `unicode-range` starts U+0000-00FF; the latin-ext one does not cover
-        // them), so taking them from the latin file, listed first, is what a browser does.
-        let both: Vec<u32> = LATO.faces[0].coverage.intersection(&LATO.faces[1].coverage).copied().collect();
-        assert!(both.iter().all(|character| *character <= 0xFF), "{both:X?}");
-        assert_eq!(LATO.face_for(' '), Some(0));
-        assert_eq!(LATO.face_for('ł'), Some(1));
     }
 
     #[test]
