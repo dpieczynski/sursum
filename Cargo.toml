@@ -40,7 +40,7 @@ thiserror = "2.0.21"
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
-rust-embed = "8.14.0"
+rust-embed = { version = "8.14.0", features = ["interpolate-folder-path"] }
 mime_guess = "2.0.5"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
@@ -59,6 +59,9 @@ encoding_rs = "0.8.44"
 # Text fitting on the server (ADR 0031): shaping with the bundled font, and reading its WOFF2 files.
 harfrust = "0.16.2"
 wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
+# Precompressing the embedded web apps at build time (`crates/sursum-server/build.rs`).
+brotli = { version = "9.1.3", default-features = false, features = ["std"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 
 # The native screen (ADR 0032): a software rasteriser, DRM/KMS, and fetching pictures.
 tiny-skia = "0.12.0"
@@ -123,3 +126,46 @@ opt-level = 3
 # Small WebAssembly for the remote.
 [profile.release.package.sursum-remote]
 opt-level = "z"
+
+# Build scripts and their dependencies run unoptimized (and in dev with overflow checks);
+# `sursum-server/build.rs` compresses the web apps with these crates, and brotli at its best
+# quality then needs over a minute for the remote's WebAssembly instead of about 7 seconds.
+[profile.dev.package.brotli]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.brotli-decompressor]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.alloc-no-stdlib]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.alloc-stdlib]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+
+[profile.release.package.brotli]
+opt-level = 3
+
+[profile.release.package.brotli-decompressor]
+opt-level = 3
+
+[profile.release.package.alloc-no-stdlib]
+opt-level = 3
+
+[profile.release.package.alloc-stdlib]
+opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3

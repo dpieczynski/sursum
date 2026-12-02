@@ -22,6 +22,7 @@ pub mod library;
 pub mod licenses;
 pub mod limits;
 pub mod platform;
+pub mod precompressed;
 pub mod screen_guard;
 pub mod service;
 pub mod sets;

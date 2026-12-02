@@ -3,6 +3,9 @@
 
 export SURSUM_BUILD_ID := `git describe --always --dirty 2>/dev/null || echo dev`
 
+# Chromium end-to-end tests at a time (`just e2e`).
+e2e_threads := env("SURSUM_E2E_THREADS", "3")
+
 # List recipes.
 default:
     @just --list
@@ -99,10 +102,14 @@ test-wasm:
 # End-to-end tests: everything with the remote on Chromium, then the remote suites on WebKitGTK
 # (ADR 0021: the Linux window is WebKit). The screen is the real `sursum-screen`, offscreen
 # (ADR 0032); its drawing is checked by its own pixel tests in `just test`.
+# The Chromium pass runs `SURSUM_E2E_THREADS` tests at a time (default 3, for the CI runner's 4
+# cores: each test drives a server, a screen and one or two browsers); chromedriver takes many
+# sessions and each test has its own server, screen and data. The WebKitGTK pass stays serial (its
+# driver allows one session and loses clicks under load; `click_until_shown`).
 e2e: build-web
     cargo build -p sursum-server --features e2e-hooks
     cargo build -p sursum-screen
-    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads=1
+    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
     SURSUM_E2E_BROWSER=chromium SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
         --test remote --test remote_live --test remote_sets --test remote_library --test remote_files \
         -- --ignored --test-threads=1

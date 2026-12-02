@@ -17,9 +17,11 @@
 //!
 //! The browsers run in the `sursum-browsers` container with host networking (`just browsers`).
 
+use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -118,7 +120,7 @@ impl Server {
                 .status()?;
             anyhow::ensure!(status.success(), "set-pin failed");
         }
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let port = free_port()?;
         let mut server = Server {
             addr: SocketAddr::from(([127, 0, 0, 1], port)),
             data_dir,
@@ -162,6 +164,7 @@ impl Server {
     }
 
     async fn spawn(&mut self, more_args: &[&str]) -> anyhow::Result<()> {
+        let log = std::fs::File::create(self.log_path())?;
         let mut process = Process::new(server_binary());
         process
             .arg("--data-dir")
@@ -171,16 +174,19 @@ impl Server {
             .args(&self.extra_args)
             .args(more_args)
             .env_remove("NOTIFY_SOCKET")
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(self.log_path())?);
+            .stdout(log.try_clone()?)
+            .stderr(log);
         #[cfg(unix)]
         if self.notify_socket.is_some() {
             process.env("NOTIFY_SOCKET", self.data_dir.path().join("notify.sock"));
         }
         let child = process.spawn().with_context(|| format!("starting {}", server_binary().display()))?;
         self.child = Some(child);
+        // Ready once this process says it listens (not merely once something answers on the
+        // port, which another test run on the same machine could hold for a moment).
+        let ready = format!("listening on http://{}", self.addr);
         let listening = wait_until(Duration::from_secs(10), || async {
-            tokio::net::TcpStream::connect(self.addr).await.is_ok()
+            std::fs::read_to_string(self.log_path()).is_ok_and(|log| log.contains(&ready))
         })
         .await;
         listening.with_context(|| {
@@ -208,7 +214,7 @@ impl Server {
         bail!("the server still runs after {timeout:?}")
     }
 
-    /// Server output (stderr), kept in the data directory for diagnosing failures.
+    /// Server output (stdout and stderr), kept in the data directory for diagnosing failures.
     fn log_path(&self) -> PathBuf {
         self.data_dir.path().join("server.log")
     }
@@ -375,6 +381,30 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+/// A free port for a test server, below the range Linux hands out for outgoing connections and
+/// `bind(0)` (32768–60999 by default). The tests run in parallel, and a server that restarts gives
+/// its port up for a moment: a port from that range could meanwhile become the local end of a
+/// browser's connection, or another test's `bind(0)`, and the restart would fail. Ports below it
+/// are taken only on purpose. Picked at random, never twice in this process, and skipped if in
+/// use, so two test runs on one machine rarely meet.
+fn free_port() -> anyhow::Result<u16> {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    const FIRST: u16 = 20_000;
+    const COUNT: u16 = 12_000;
+    static HANDED_OUT: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+    let mut handed_out = HANDED_OUT.lock().unwrap_or_else(PoisonError::into_inner);
+    for _ in 0..1_000 {
+        // Each `RandomState` has fresh random keys: a random number without a dependency.
+        let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
+        let port = FIRST + u16::try_from(random % u64::from(COUNT))?;
+        if !handed_out.contains(&port) && TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            handed_out.insert(port);
+            return Ok(port);
+        }
+    }
+    bail!("no free port from {FIRST} to {}", FIRST + COUNT - 1)
 }
 
 fn server_binary() -> PathBuf {

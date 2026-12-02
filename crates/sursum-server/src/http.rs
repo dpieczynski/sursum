@@ -11,13 +11,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use rust_embed::Embed;
+use rust_embed::{Embed, EmbeddedFile};
 use serde::Deserialize;
 use sursum_protocol::{DeviceView, PairOutcome, PairRequest, Role, SessionInfo};
 
 use crate::actor::StateHandle;
 use crate::auth::{self, Access, PinCheck};
 use crate::config::Config;
+use crate::precompressed;
 use crate::ws;
 
 /// The remote app as built by Trunk (`apps/remote/dist`).
@@ -869,26 +870,55 @@ fn socket(
         .on_upgrade(move |socket| ws::session(socket, app.state, role, guard))
 }
 
-async fn remote_index() -> Response {
-    serve::<RemoteAssets>("index.html").unwrap_or_else(|| {
+async fn remote_index(request: HeaderMap) -> Response {
+    serve::<RemoteAssets>("index.html", &request).unwrap_or_else(|| {
         (StatusCode::SERVICE_UNAVAILABLE, "The remote app is not built. Run `just build`.").into_response()
     })
 }
 
-async fn remote_asset(Path(path): Path<String>) -> Response {
-    serve::<RemoteAssets>(&path).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+async fn remote_asset(Path(path): Path<String>, request: HeaderMap) -> Response {
+    serve::<RemoteAssets>(&path, &request).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
-/// Serves an embedded file. `index.html` is never cached (it names the hashed assets); the
-/// hashed assets Trunk produces are cached for a long time.
-fn serve<A: Embed>(path: &str) -> Option<Response> {
+/// Serves an embedded file of the remote, compressed when the request accepts it.
+fn serve<A: Embed>(path: &str, request: &HeaderMap) -> Option<Response> {
     let file = A::get(path)?;
+    embedded_response::<precompressed::AppCopies>(path, file, request)
+}
+
+/// The answer for an embedded file: its copy from `C` in a coding the request accepts, or the
+/// file as it is. `index.html` is never cached (it names the hashed assets); the hashed assets
+/// Trunk produces are cached for a long time. A file that has copies says `Vary:
+/// Accept-Encoding`, so a cache never hands a brotli copy to a client that asked for gzip. A
+/// request that refuses the file as it is and every coding it has gets 406 Not Acceptable (no
+/// browser sends that).
+fn embedded_response<C: Embed>(path: &str, file: EmbeddedFile, request: &HeaderMap) -> Option<Response> {
+    // Several header lines are one comma-separated list (RFC 9110 §5.3).
+    let accept_encoding = request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(",");
+    let Some(chosen) = precompressed::choose::<C>(&file.metadata.sha256_hash(), file.data, &accept_encoding)
+    else {
+        let offered = "Available as it is (identity), gzip or br; Accept-Encoding refused all of them.\n";
+        let mut response = (StatusCode::NOT_ACCEPTABLE, offered).into_response();
+        response.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        return Some(response);
+    };
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let cache = if path == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" };
-    let mut response = file.data.into_owned().into_response();
+    let mut response = chosen.body.into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).ok()?);
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    if let Some(encoding) = chosen.encoding {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding.token()));
+    }
+    if chosen.varies {
+        headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    }
     Some(response)
 }
 
@@ -965,6 +995,143 @@ fn is_local(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A few files standing in for an app (`tests/web`) ...
+    #[derive(Embed)]
+    #[folder = "tests/web"]
+    struct TestWeb;
+
+    /// ... and their copies, made by `build.rs` like the apps' ones.
+    #[derive(Embed)]
+    #[folder = "$OUT_DIR/precompressed-test"]
+    struct TestCopies;
+
+    const SCRIPT: &str = "app-0123456789abcdef.js";
+
+    /// The answer for `path` to a request with this `Accept-Encoding` (none for `None`).
+    async fn fetch(path: &str, accept_encoding: Option<&str>) -> (HeaderMap, Vec<u8>) {
+        fetch_with_lines(path, accept_encoding.as_slice()).await
+    }
+
+    /// The answer for `path` to a request with one `Accept-Encoding` line per item.
+    async fn fetch_with_lines(path: &str, accept_encoding: &[&str]) -> (HeaderMap, Vec<u8>) {
+        let mut request = HeaderMap::new();
+        for value in accept_encoding {
+            request.append(header::ACCEPT_ENCODING, HeaderValue::from_str(value).unwrap());
+        }
+        let file = TestWeb::get(path).unwrap();
+        let response = embedded_response::<TestCopies>(path, file, &request).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers().clone();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (headers, body.to_vec())
+    }
+
+    fn decode(encoding: Option<&HeaderValue>, body: &[u8]) -> Vec<u8> {
+        let mut decoded = Vec::new();
+        match encoding.map(|value| value.to_str().unwrap()) {
+            None => decoded.extend_from_slice(body),
+            Some("br") => {
+                std::io::Read::read_to_end(&mut brotli::Decompressor::new(body, 4096), &mut decoded).unwrap();
+            }
+            Some("gzip") => {
+                std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(body), &mut decoded).unwrap();
+            }
+            Some(other) => panic!("unexpected Content-Encoding {other}"),
+        }
+        decoded
+    }
+
+    #[tokio::test]
+    async fn each_client_gets_the_coding_it_accepts() {
+        let original = TestWeb::get(SCRIPT).unwrap().data.into_owned();
+        for (accept, expected) in [
+            (Some("gzip, deflate, br"), Some("br")),
+            // What Chromium and the Android WebView send over plain HTTP.
+            (Some("gzip, deflate"), Some("gzip")),
+            (Some("br;q=0.5, gzip"), Some("gzip")),
+            (Some("identity"), None),
+            (Some("br;q=0, gzip;q=0"), None),
+            (None, None),
+        ] {
+            let (headers, body) = fetch(SCRIPT, accept).await;
+            let encoding = headers.get(header::CONTENT_ENCODING);
+            assert_eq!(encoding.map(|value| value.to_str().unwrap()), expected, "for {accept:?}");
+            if expected.is_some() {
+                assert!(body.len() < original.len(), "a copy is smaller than the file");
+            }
+            assert_eq!(decode(encoding, &body), original, "decoded, it is the file for {accept:?}");
+            assert_eq!(headers[header::CONTENT_TYPE], "text/javascript", "the file's type, not the coding's");
+            assert_eq!(headers[header::VARY], "accept-encoding", "for {accept:?}");
+            assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+        }
+    }
+
+    #[tokio::test]
+    async fn several_accept_encoding_lines_are_read_as_one_list() {
+        let (headers, _) = fetch_with_lines(SCRIPT, &["deflate", "gzip"]).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        let (headers, _) = fetch_with_lines(SCRIPT, &["*", "br;q=0"]).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip", "brotli was refused on the second line");
+        let (headers, body) = fetch_with_lines(SCRIPT, &["br;q=0", "gzip;q=0"]).await;
+        assert!(headers.get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(body, TestWeb::get(SCRIPT).unwrap().data.as_ref());
+    }
+
+    /// The status, the headers and the body for `path` and this `Accept-Encoding`.
+    async fn status_of(path: &str, accept_encoding: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = HeaderMap::new();
+        request.insert(header::ACCEPT_ENCODING, HeaderValue::from_str(accept_encoding).unwrap());
+        let response = embedded_response::<TestCopies>(path, TestWeb::get(path).unwrap(), &request).unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, headers, body.to_vec())
+    }
+
+    #[tokio::test]
+    async fn refusing_the_file_as_it_is_still_gets_an_accepted_copy() {
+        let (status, headers, _) = status_of(SCRIPT, "gzip, identity;q=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        let (status, headers, _) = status_of(SCRIPT, "br, *;q=0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_ENCODING], "br");
+    }
+
+    #[tokio::test]
+    async fn refusing_everything_available_is_not_acceptable() {
+        for accept in ["identity;q=0, *;q=0", "*;q=0", "deflate, identity;q=0", "zstd, *;q=0"] {
+            let (status, headers, body) = status_of(SCRIPT, accept).await;
+            assert_eq!(status, StatusCode::NOT_ACCEPTABLE, "for {accept:?}");
+            assert_eq!(headers[header::VARY], "accept-encoding");
+            assert!(headers.get(header::CONTENT_ENCODING).is_none());
+            assert!(String::from_utf8(body).unwrap().contains("gzip"), "the answer names what there is");
+        }
+        // A file without copies has only itself to offer.
+        let (status, _, _) = status_of("short.txt", "gzip, identity;q=0").await;
+        assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
+        let (status, _, body) = status_of("short.txt", "gzip, identity;q=0.5").await;
+        assert_eq!((status, body.as_slice()), (StatusCode::OK, b"ok\n".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn the_page_is_compressed_and_still_never_cached() {
+        let (headers, body) = fetch("index.html", Some("gzip")).await;
+        assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(headers[header::VARY], "accept-encoding");
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html");
+        let page = decode(headers.get(header::CONTENT_ENCODING), &body);
+        assert!(page.starts_with(b"<!doctype html>"));
+    }
+
+    #[tokio::test]
+    async fn a_file_compression_would_not_shrink_goes_out_as_it_is() {
+        let (headers, body) = fetch("short.txt", Some("gzip, deflate, br")).await;
+        assert!(headers.get(header::CONTENT_ENCODING).is_none());
+        assert!(headers.get(header::VARY).is_none(), "the answer does not depend on the request");
+        assert_eq!(body, b"ok\n");
+    }
 
     #[test]
     fn an_incoming_update_is_removed_before_its_lock_is_released() {

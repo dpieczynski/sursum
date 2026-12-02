@@ -87,9 +87,12 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   server and its WebAssembly delay hook, `LayeredStage` and its browser helpers in `sursum-slide`
   (the remote keeps `Stage`, `SlidePreview` and the calibration card), `deploy/kiosk/wait-for-server`
   (the screen waits for the server by itself and is black meanwhile), the WPE packages in the
-  image layer, `.github/workflows/wpewebkit.yml`, `just wpe-debs` and its steps in `image.yml` and
-  `release.yml`, `e2e/wpe.Containerfile`, the WPE engine in the e2e harness and the WebDriver screen
-  suite (`e2e/tests/screen.rs`), whose checks moved to pixel tests in `cargo test`.
+  image layer, `.github/workflows/wpewebkit.yml`, the pin of its published packages
+  (`image/wpewebkit.sha256`, ADR 0027 amendment of 2026-12-02), `just wpe-debs` and its steps in
+  `image.yml` and `release.yml`, `e2e/wpe.Containerfile`, the WPE engine in the e2e harness and the
+  WebDriver screen suite (`e2e/tests/screen.rs`, with its lock that made the screen tests take
+  turns in the parallel Chromium pass), whose checks moved to pixel tests in `cargo test`. The
+  parallel Chromium pass itself stays: each test now starts its own offscreen screen.
 - **Tests**: `crates/sursum-screen/tests/pixels.rs` (black first frame, text at the server's size
   and centred, crossfade start and end states and a superseded crossfade, reconnect without a
   transition, nothing live, the gap, masks, black over a slide and moving on under it, the logo and
@@ -102,9 +105,13 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   real screen offscreen (`shown.json`, `frame.png`) instead of a browser page.
 
 ## Consequences
-- The device no longer carries a browser engine: no self-built packages, no 90-day artifact, no
-  forky image, no WebKit security fixes to chase; the screen is one 4.4 MB binary (aarch64 release)
-  built with the server by `just cross-pi`.
+- The device no longer carries a browser engine: no self-built packages, no pinned release of
+  them, no forky image, no WebKit security fixes to chase; the screen is one 4.5 MB binary
+  (aarch64 release) built with the server by `just cross-pi`.
+- The published WPE packages (the GitHub pre-release `wpewebkit-2.54.3-1-deb13sursum1`) stay until
+  this ADR is accepted: until then `main` and its images still install them. Once the hardware
+  check has passed and this is merged, the release can be deleted; the sources of what earlier
+  releases shipped remain Debian's (`docs/sources.md`).
 - A crash is back in 200 ms with black in between, instead of 11–15 s of black or logo. The screen
   guard stays, for a screen that hangs; its 11 s default is unchanged (it could be shorter now).
 - Every renderer still draws the server's size; the screen now also shapes with the server's own
