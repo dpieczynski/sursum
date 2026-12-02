@@ -4617,6 +4617,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "mime_guess",
+ "proptest",
  "rusqlite",
  "rust-embed",
  "serde",

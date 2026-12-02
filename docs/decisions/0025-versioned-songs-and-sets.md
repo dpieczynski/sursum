@@ -56,7 +56,7 @@ without duplicates, with the two churches syncing in any direction.
   correction. The review lists are what make that acceptable.
 - Ancestor lists grow with every save; a set changed by hundreds of commands carries hundreds of
   ids in each head (about 64 bytes each). Acceptable; compaction can come later without
-  changing the rules.
+  changing the rules (it came: amendment below).
 - Every device must be updated before the first format-2 file is loaded; the Windows program
   is replaced by hand.
 - "Połącz pieśni" (two song ids declared one song) is a later step; version ids do not contain
@@ -69,3 +69,33 @@ without duplicates, with the two churches syncing in any direction.
 - **Conflict copies** (today): they multiply songs instead of converging.
 - **Merging sets item by item**: not needed with one organist per church; the review's "Dodaj"
   covers the rare case. Item ids stay stable, so it remains possible.
+
+## Amendment (2026-12-02): only heads keep their ancestors
+Every row of the `versions` table kept its own full list of ancestors, also after it was
+replaced, so a document's rows grew with the square of its saves: 400 commands on one set
+stored about 5 MB of ids. Since schema 104 a replaced version keeps its body but not its list
+(NULL, enforced by a `CHECK`); only heads keep theirs. Nothing read those lists: every head that
+replaces a version lists it and all of its ancestors, and merges, the current version, the
+review and files are computed from heads alone. The table now grows linearly (one list per
+head, about 65 bytes per save, plus the bodies), with a test of it.
+
+Unchanged: the rules above, the version ids, `.sursum` format 2 (a file still carries each head
+with its full list, linear in the document's saves) and the OpenSong import's last version. A
+property test plays random histories on three devices and loads their files in every order,
+comparing the compacted database with the rules computed in memory: the same heads, the same
+current version and the same review every time, and loading a file again changes nothing.
+
+A head's own list cannot be bounded while files carry heads only. A device holding an old
+version must tell from the file alone whether it was replaced: for a set saved n times, the
+version after k saves may equal the device's or be another one made from the same version
+(same ancestors, other body), so a head has to name each of its n ancestors. Rejected:
+- **Parent pointers with the whole history in the file**: bounds each version, but a file
+  then carries every version of every document (id, body digest and parents, more bytes than
+  one list per head today), every read of heads walks the history, and the ids change. Worth
+  it only if heads with long lists ever become a problem.
+- **Shortened ids in the lists**: a collision would make a version count as replaced and drop
+  it silently.
+- **Merging quick successive set commands into one version**: changes the number of changes,
+  so it can change which version wins.
+- **Dropping ids once every device has them**: devices have no identity to count them by (see
+  "Rejected" above).
