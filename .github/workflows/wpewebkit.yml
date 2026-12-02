@@ -8,8 +8,10 @@
 # replaces one that exists, nor publishes other packages under the tag the repository pins: image
 # builds take exactly the packages whose sums are committed in image/wpewebkit.sha256
 # (`just wpe-debs`; ADR 0027 amendment of 2026-12-02), so a release stays valid as long as the
-# repository. A pull request's run only builds (its artifact expires after 90 days). Started by hand with `run_id`, the workflow builds nothing and publishes that earlier
-# run's artifact (a successful run on main started by a push or by hand).
+# repository. A pull request's run only builds (its artifact expires after 90 days).
+# Started by hand with `run_id`, the workflow builds nothing and publishes that earlier run's
+# artifact (a successful run on main started by a push or by hand); started so from a branch, only
+# if that branch's image/wpewebkit.sha256 pins exactly those packages.
 #
 # A new version: run this by hand on main with `version` (or change the default in a pull
 # request), then commit the new release's SHA256SUMS to image/wpewebkit.sha256 under its tag.
@@ -87,10 +89,13 @@ jobs:
   publish:
     name: Publish as a release
     needs: build
-    # After this run's build on main, or by hand for an earlier run; never for a pull request.
+    # After this run's build on main, or by hand for an earlier run's (also from a branch, but then
+    # only exactly what that branch pins, so a pull request that pins a build can try it in its
+    # trial image before it is merged); never for a pull request's run.
     if: >-
-      ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-      && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.run_id)) }}
+      ${{ !cancelled() && github.event_name != 'pull_request'
+      && ((github.ref == 'refs/heads/main' && needs.build.result == 'success')
+      || (needs.build.result == 'skipped' && inputs.run_id)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -118,7 +123,7 @@ jobs:
           case "$event" in push | workflow_dispatch) ;; *) echo "run $RUN_ID was started by $event" >&2; exit 1 ;; esac
           test "$conclusion" = success || { echo "run $RUN_ID ended with $conclusion" >&2; exit 1; }
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
-      # The pin on main: a tag it names may only ever hold the packages it pins.
+      # The pin on this ref: a tag it names may only ever hold the packages it pins.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: image/wpewebkit.sha256
@@ -151,7 +156,12 @@ jobs:
             exit 0
           fi
           pin=../image/wpewebkit.sha256
-          if [ "$(sed -n 's/^# release: //p' "$pin")" = "$tag" ]; then
+          pinned=$(sed -n 's/^# release: //p' "$pin")
+          if [ "$GITHUB_REF" != refs/heads/main ] && [ "$pinned" != "$tag" ]; then
+            echo "::error::from $GITHUB_REF only the release $pinned that it pins may be published, not $tag"
+            exit 1
+          fi
+          if [ "$pinned" = "$tag" ]; then
             # Another build of a pinned version (sums differ between builds): publishing it would
             # break every image build. Publish the pinned run instead (`run_id`).
             grep -v '^#' "$pin" | sha256sum --check --strict \

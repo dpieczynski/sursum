@@ -79,8 +79,10 @@ instead of "the latest successful run on main". A pull request's run still only 
 `just wpe-debs <run id>` still takes a run's artifact, unchecked, for a local trial image. A new
 build is taken in two steps: the workflow runs on main (a version change, or by hand) and
 publishes; a pull request then commits the new sums, and its trial image (image.yml) tries them.
-Started by hand with `run_id`, the workflow publishes an earlier run's artifact without
-rebuilding: that is how the build of 2026-11-25 (run 45705951325) became the first pinned release.
+Started by hand with `run_id`, the workflow publishes an earlier run's artifact (of a run on main)
+without rebuilding; started so from a branch, it publishes only the release that branch pins, with
+exactly the pinned sums, so a pull request's trial image can try a new pin before it is merged.
+That is how the build of 2026-11-25 (run 45705951325) becomes the first pinned release.
 
 Rejected: a GHCR OCI artifact (needs `oras` or similar in every build and on developers'
 machines, for no gain over a release asset whose sum we pin anyway). The release's tag is
