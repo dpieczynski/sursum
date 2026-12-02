@@ -100,8 +100,8 @@ Command = Next | Prev | NextItem | PrevItem                // relative: subject 
 
 ```text
 Welcome   { protocol, build_id }
-Screen    { state: ScreenState { rev, live?: { deck, slide_index, gap }, upcoming?: Deck, overlay,
-            transition_ms, layout: ScreenLayout, calibration?: ScreenProfile, logo? } }
+Screen    { state: ScreenState { rev, live?: LiveSlide, overlay, transition_ms,
+            layout: ScreenLayout, calibration?: ScreenProfile, logo? } }
 Remote    { state: RemoteState { rev, program: ScreenState, next?, active_set?: SetView, sets,
             can_undo, display_power, screen_profile, screen_connected,
             next_step: "slide"|"gap"|"item"|"start"|"end",
@@ -110,7 +110,10 @@ Remote    { state: RemoteState { rev, program: ScreenState, next?, active_set?: 
 CmdResult { seq, outcome: Applied{rev} | Stale{rev} | Rejected{code} }
 Pong      { }
 
-Deck      { deck_id, fit_group, item_id, title, slides: [Slide { key, part, body }] }
+LiveSlide { deck, slide_index, gap, fit: TextFit }
+TextFit   { font_px, wrapped?: [[row]] }    // one size per deck; rows per slide only when even
+                                            // 36 px is too wide (ADR 0031)
+Deck      { deck_id, item_id, title, slides: [Slide { key, part, body }] }
 part      = section { section: { kind, number?, suffix?, label? }, piece }  // kind: verse, chorus,
           | page { number } | picture | pause           // bridge, pre_chorus, ending, intro, other
 body      = lyrics { lines } | text { title?, lines } | image { asset_id }
@@ -132,8 +135,12 @@ carries it as `label`.
 `invalid_profile`, `display_unreachable`, `display_busy`, `display_auth_failed`, `set_on_screen`,
 `invalid_date`, `storage_failed` (the change could not be stored, so nothing changed);
 the remote words them in Polish. There is no `Notice` message and no server or client time in
-the handshake. How text looks (font, colour, size range) is not on the wire: it is one fixed style
-in `sursum-slide` (`theme.rs`).
+the handshake. How text looks (font, colour) is not on the wire: it is one fixed style in
+`sursum-slide` (`theme.rs`). How big it is, is: the server measures each deck with the bundled
+font and sends `fit` with every `LiveSlide` (and with the editor's `DraftPreview`), for the
+screen's content rectangle; previews draw the same stage scaled and use it unchanged. Renderers
+never measure text (ADR 0031). The line height (`LINE_HEIGHT_PERMILLE`) is a shared constant in
+`sursum-protocol`.
 
 **Changing the snapshot types** (removing a field, or adding one without `#[serde(default)]`)
 raises `PROTOCOL_VERSION`: a screen page from the previous build cannot read the new snapshots,
@@ -144,7 +151,8 @@ restart after the update (a system update or a reboot does it). Removed on
 2026-11-19: `ScreenState.theme`, `RemoteState.sections`, `ClientMsg::Log`; on 2026-11-20:
 `Deck.background` and the image `fit` (pictures are always whole, on black); on 2026-11-25:
 `Slide.label` (a section code the remote had to parse) became `Slide.part`, with
-`PROTOCOL_VERSION` 2.
+`PROTOCOL_VERSION` 2; on 2026-12-02: `ScreenState.upcoming` and `Deck.fit_group` (browsers no
+longer fit text), and `LiveSlide.fit` added, with `PROTOCOL_VERSION` 3.
 
 ## Snapshots, not patches
 

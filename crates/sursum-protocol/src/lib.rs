@@ -31,7 +31,7 @@ pub use message::{
 };
 pub use pairing::{DeviceView, Installation, PairOutcome, PairRequest, SessionInfo};
 pub use pictures::{PictureCleanup, PictureCleanupRequest};
-pub use slide::{Deck, SectionKind, SectionName, Slide, SlideBody, SlidePart};
+pub use slide::{Deck, LINE_HEIGHT_PERMILLE, SectionKind, SectionName, Slide, SlideBody, SlidePart, TextFit};
 pub use state::{
     AvailableSteps, ChurchView, DisplayPowerState, EndOfItem, LiveSlide, NextStep, Overlay, RemoteState,
     ScreenState, SetItemKind, SetItemView, SetSummary, SetView, SongSummary,

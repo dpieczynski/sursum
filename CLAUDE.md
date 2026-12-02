@@ -20,11 +20,11 @@ decisions of 2026-11-19; most are built, and its unchecked items are what is sti
 | Path | What |
 |---|---|
 | `crates/sursum-protocol` | **shared** serde types (WS messages, snapshots, `Deck`/`Slide`, `ScreenLayout`, REST DTOs); data only; native + wasm32 |
-| `crates/sursum-core` | pure domain (server only): song model, slide compiler, program state machine, set ops, search, layout |
+| `crates/sursum-core` | pure domain (server only): song model, slide compiler, program state machine, set ops, search, layout, text fitting |
 | `crates/sursum-formats` | OpenSong import (songs and sets) and the editor's plain-text form; OpenLyrics export is not built |
 | `crates/sursum-server` | binary and library: axum, WebSocket, SQLite, auth, embedded frontend, display power, system updates, backups, platform |
 | `crates/sursum-desktop` | binary `sursum` (ADR 0020): the server library on loopback plus one window (WebView2 through `tao`/`wry` on Windows, `gtk4`/`webkit6` on Linux); the window has no features |
-| `crates/sursum-slide` | **shared** Leptos slide rendering for screen and remote preview (`Stage`, `LayeredStage`, `fit_deck`, the fixed text style `THEME`) |
+| `crates/sursum-slide` | **shared** Leptos slide rendering for screen and remote preview (`Stage`, `LayeredStage`, `SlidePreview`, the fixed text style `THEME`); draws the server's font size, measures nothing |
 | `crates/sursum-client` | **shared** Leptos WebSocket client (reconnect, heartbeat, status signal); the apps keep their own state |
 | `apps/screen`, `apps/remote` | Leptos CSR apps built with Trunk |
 | `e2e/` | WebDriver tests (thirtyfour) against the real binary |
@@ -43,7 +43,8 @@ decisions of 2026-11-19; most are built, and its unchecked items are what is sti
 ## Hard rules
 
 1. **All logic lives on the server** (parsing, slide splitting, order, navigation, program and
-   preview, search, editor validation, screen layout). Browsers only draw and pick font sizes.
+   preview, search, editor validation, screen layout, font sizes and line breaks, ADR 0031).
+   Browsers only draw; they never measure text.
    Shared wasm crates share **data** (`sursum-protocol`) and **drawing** (`sursum-slide`),
    never domain logic — even though Rust would make that easy.
 2. **`sursum-protocol` stays data-only**: serde types, no Leptos, no tokio, no logic; it must
@@ -65,8 +66,7 @@ decisions of 2026-11-19; most are built, and its unchecked items are what is sti
 ## Code principles (readability first)
 
 - Pure functions in `sursum-core` (input → output, no I/O, no tokio): `compile_item`,
-  `content_region`, `normalize`. Same for the fit algorithm in `sursum-slide`
-  (`fit_font_size` takes a measuring closure; only the closure touches the DOM).
+  `content_region`, `normalize`, `fit_deck` (the font's bytes are passed in).
 - Small single-purpose modules; domain names (`Program`, `Deck`, `ExclusionZone`), never
   `Manager`/`Helper`/`Utils`.
 - Newtypes over bare values (`SongId`, `ItemId`, `SlideKey`, `Rev`); enums over boolean flags.

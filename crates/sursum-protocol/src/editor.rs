@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ItemId, SongId};
-use crate::slide::Deck;
+use crate::slide::{Deck, TextFit};
 use crate::state::SetItemKind;
 
 /// A song in the editor's text form.
@@ -29,6 +29,8 @@ pub struct SongDraft {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftPreview {
     pub deck: Deck,
+    /// How the deck's text is drawn in the device's current content rectangle.
+    pub fit: TextFit,
     pub warnings: Vec<MarkupWarning>,
 }
 

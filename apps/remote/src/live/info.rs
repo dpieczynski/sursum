@@ -213,7 +213,6 @@ mod tests {
     fn deck(item: &str, title: &str) -> Deck {
         Deck {
             deck_id: DeckId::from(item),
-            fit_group: item.into(),
             item_id: ItemId::from(item),
             title: title.into(),
             slides: vec![
@@ -224,6 +223,10 @@ mod tests {
         }
     }
 
+    fn fit() -> TextFit {
+        TextFit { font_px: 80, wrapped: None }
+    }
+
     fn state(live: Option<(&str, u32, bool)>, next_step: NextStep) -> RemoteState {
         let program = ScreenState {
             rev: Rev(1),
@@ -231,8 +234,8 @@ mod tests {
                 deck: deck(item, "Barka"),
                 slide_index,
                 gap,
+                fit: fit(),
             }),
-            upcoming: None,
             overlay: Overlay::None,
             transition_ms: 0,
             layout: ScreenLayout { content: Rect::SCENE, masks: vec![] },
@@ -250,7 +253,12 @@ mod tests {
         RemoteState {
             rev: Rev(1),
             program,
-            next: Some(LiveSlide { deck: deck("i2", "Pan kiedyś stanął"), slide_index: 0, gap: false }),
+            next: Some(LiveSlide {
+                deck: deck("i2", "Pan kiedyś stanął"),
+                slide_index: 0,
+                gap: false,
+                fit: fit(),
+            }),
             active_set: Some(SetView {
                 set_id: SetId::from("s"),
                 name: "Msza".into(),

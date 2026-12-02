@@ -825,8 +825,14 @@ async fn keep_version(
 }
 
 /// `POST /api/songs/preview`: the slides a draft would produce (nothing is saved).
-async fn preview_song(axum::Json(draft): axum::Json<sursum_protocol::SongDraft>) -> Response {
-    axum::Json(crate::editor::preview(&draft)).into_response()
+async fn preview_song(
+    State(app): State<App>,
+    axum::Json(draft): axum::Json<sursum_protocol::SongDraft>,
+) -> Response {
+    match app.state.preview(draft).await {
+        Some(preview) => axum::Json(preview).into_response(),
+        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }
 
 /// `POST /api/songs/save`: saves a new or edited song.

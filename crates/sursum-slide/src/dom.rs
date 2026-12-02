@@ -9,7 +9,8 @@ use wasm_bindgen_futures::JsFuture;
 
 use crate::theme::THEME;
 
-/// Waits until the slide font is loaded, so measurements use the real metrics.
+/// Waits until the slide font is loaded, so text never shows in a fallback font (whose glyphs are
+/// not the ones the server chose the size for).
 pub async fn fonts_ready() {
     let Some(fonts) = web_sys::window().and_then(|window| window.document()).map(|document| document.fonts())
     else {

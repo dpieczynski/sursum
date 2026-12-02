@@ -47,7 +47,12 @@ pub fn EditorPreview(draft: RwSignal<SongDraft>, state: RwSignal<Option<RemoteSt
         let layout = look();
         (0..preview.deck.slides.len())
             .map(|index| {
-                let live = LiveSlide { deck: preview.deck.clone(), slide_index: index as u32, gap: false };
+                let live = LiveSlide {
+                    deck: preview.deck.clone(),
+                    slide_index: index as u32,
+                    gap: false,
+                    fit: preview.fit.clone(),
+                };
                 let data = PreviewData { live, layout: layout.clone() };
                 view! {
                     <div class="editor-slide">

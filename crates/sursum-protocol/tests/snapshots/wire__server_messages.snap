@@ -5,7 +5,7 @@ expression: messages
 [
   {
     "t": "welcome",
-    "protocol": 2,
+    "protocol": 3,
     "build_id": "b"
   },
   {
@@ -15,7 +15,6 @@ expression: messages
       "live": {
         "deck": {
           "deck_id": "0123456789abcdef",
-          "fit_group": "0123456789abcdef",
           "item_id": "item-1",
           "title": "Kiedy ranne wstają zorze",
           "slides": [
@@ -95,9 +94,12 @@ expression: messages
           ]
         },
         "slide_index": 0,
-        "gap": false
+        "gap": false,
+        "fit": {
+          "font_px": 84,
+          "wrapped": null
+        }
       },
-      "upcoming": null,
       "overlay": "black",
       "transition_ms": 250,
       "layout": {
@@ -129,7 +131,6 @@ expression: messages
         "live": {
           "deck": {
             "deck_id": "0123456789abcdef",
-            "fit_group": "0123456789abcdef",
             "item_id": "item-1",
             "title": "Kiedy ranne wstają zorze",
             "slides": [
@@ -209,9 +210,12 @@ expression: messages
             ]
           },
           "slide_index": 0,
-          "gap": false
+          "gap": false,
+          "fit": {
+            "font_px": 84,
+            "wrapped": null
+          }
         },
-        "upcoming": null,
         "overlay": "black",
         "transition_ms": 250,
         "layout": {
@@ -236,7 +240,6 @@ expression: messages
       "next": {
         "deck": {
           "deck_id": "0123456789abcdef",
-          "fit_group": "0123456789abcdef",
           "item_id": "item-1",
           "title": "Kiedy ranne wstają zorze",
           "slides": [
@@ -316,7 +319,17 @@ expression: messages
           ]
         },
         "slide_index": 0,
-        "gap": true
+        "gap": true,
+        "fit": {
+          "font_px": 36,
+          "wrapped": [
+            [
+              "Kiedy ranne",
+              "wstają zorze,"
+            ],
+            []
+          ]
+        }
       },
       "active_set": {
         "set_id": "set",

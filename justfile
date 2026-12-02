@@ -79,11 +79,11 @@ browsers:
 browsers-stop:
     -podman stop sursum-chromedriver sursum-wpedriver sursum-webkitgtkdriver
 
-# Browser tests of the shared drawing crate: font fitting, and late work after unmounting (needs
-# `just browsers`).
+# Browser tests of the shared drawing crate: late work after unmounting (needs `just browsers`).
+# Font sizes come from the server (ADR 0031); `just e2e` checks them in every engine.
 test-wasm:
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER_REMOTE=http://127.0.0.1:9515 \
-        cargo test -p sursum-slide --target wasm32-unknown-unknown --test dom --test unmount
+        cargo test -p sursum-slide --target wasm32-unknown-unknown --test unmount
 
 # End-to-end tests: everything on Chromium, then the suites whose screen runs on the engine under test
 # (`screen`, `remote`) with the screen on WPE WebKit (MiniBrowser, ADR 0015), then the remote suites

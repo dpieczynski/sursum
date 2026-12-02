@@ -7,6 +7,7 @@
 
 pub mod churches;
 pub mod display_power;
+pub mod fit;
 pub mod layout;
 pub mod model;
 pub mod program;

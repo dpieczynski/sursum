@@ -2,13 +2,14 @@
 //! Turning editor drafts into songs and previews. Parsing and slide splitting happen here, on
 //! the server, so the browser never has to understand the markup.
 
+use sursum_core::fit::{Typeface, fit_deck};
 use sursum_core::model::{Song, SongbookEntry};
 use sursum_core::slides::{SlideRules, compile_song};
 use sursum_formats::opensong::{
     Warning, WarningKind, editor_markup, lyrics_markup, markup_for_editor, parse_lyrics, parse_presentation,
     presentation_markup,
 };
-use sursum_protocol::{DraftPreview, ItemId, MarkupWarning, MarkupWarningCode, SongDraft, SongId};
+use sursum_protocol::{DraftPreview, ItemId, MarkupWarning, MarkupWarningCode, Rect, SongDraft, SongId};
 
 /// Songbook name used for numbers entered in the editor when the song had none before.
 const DEFAULT_SONGBOOK: &str = "Śpiewnik parafialny";
@@ -82,11 +83,12 @@ fn markup_warning(warning: &Warning) -> MarkupWarning {
     MarkupWarning { line: warning.line.and_then(|line| u32::try_from(line).ok()), code, detail }
 }
 
-/// The slides a draft produces.
-pub fn preview(draft: &SongDraft) -> DraftPreview {
+/// The slides a draft produces, with their text fitted to `content` (the screen's text area).
+pub fn preview(draft: &SongDraft, content: Rect, typeface: &Typeface) -> DraftPreview {
     let (song, warnings) = song_from_draft(draft, SongId::from("preview"), None);
     let deck = compile_song(&song, &ItemId::from("preview"), None, SlideRules::default());
-    DraftPreview { deck, warnings }
+    let fit = fit_deck(&deck, content, typeface);
+    DraftPreview { deck, fit, warnings }
 }
 
 /// Why a draft cannot be saved, if it cannot.
@@ -114,12 +116,23 @@ mod tests {
         }
     }
 
+    /// The editor's preview as the server makes it for a screen with the default margins.
+    fn preview(draft: &SongDraft) -> DraftPreview {
+        let typeface = crate::typeface::load().expect("the bundled font");
+        super::preview(draft, Rect::new(48, 48, 1824, 984), &typeface)
+    }
+
     #[test]
     fn preview_compiles_slides_in_presentation_order() {
         let preview = preview(&draft("[V1]\n zwrotka\n[C]\n refren"));
         let keys: Vec<&str> = preview.deck.slides.iter().map(|slide| slide.key.as_str()).collect();
         assert_eq!(keys, ["v1#0@0", "c#0@0", "v1#0@1"]);
         assert!(preview.warnings.is_empty());
+        // Two short words: the largest size, as on the screen.
+        assert_eq!(
+            preview.fit,
+            sursum_protocol::TextFit { font_px: sursum_core::fit::MAX_FONT_PX, wrapped: None }
+        );
     }
 
     #[test]
