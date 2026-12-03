@@ -3,7 +3,8 @@
 Status: **Proposed** (2026-12-02). Becomes Accepted, and then supersedes ADR 0027 (and the screen
 half of ADR 0015), only once the hardware check in
 [docs/native-screen-hardware-check.md](../native-screen-hardware-check.md) has passed on the pilot
-Pi 5. Until then the branch must not be merged: nothing here has run on a Pi.
+Pi 5. Checked on the pilot Pi on 2026-12-03, all passed but the 8-hour idle memory reading, which
+is still to come (see "Hardware check"); until it is in, the branch is not merged.
 
 ## Context
 The screen draws very little: black; centred white Lato Bold lines whose size and rows the server
@@ -36,8 +37,8 @@ sources on 2026-12-02):
 ## Decision
 The screen is a native Rust program, `sursum-screen` (`crates/sursum-screen`), a purpose-built
 renderer rather than Slint, running as its own unprivileged unit (`sursum-kiosk.service`, user
-`sursum-kiosk`, groups `video render`, localhost only, `Restart=always`, `RestartSec=200ms`, no
-start limit). It holds no logic (hard rule 1): it follows the same `/ws/screen` WebSocket as the web
+`sursum-kiosk`, groups `video render`, localhost only, `Restart=always` with no start limit,
+`RestartSec=200ms` backing off to 5 s for a screen that keeps failing). It holds no logic (hard rule 1): it follows the same `/ws/screen` WebSocket as the web
 screen did (`Hello`, `Ping` every 5 s, reconnect after 15 s of silence, backoff 250 ms → 5 s plus
 jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
 
@@ -116,8 +117,14 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   this ADR is accepted: until then `main` and its images still install them. Once the hardware
   check has passed and this is merged, the release can be deleted; the sources of what earlier
   releases shipped remain Debian's (`docs/sources.md`).
-- A crash is back in 200 ms with black in between, instead of 11–15 s of black or logo. The screen
-  guard stays, for a screen that hangs; its 11 s default is unchanged (it could be shorter now).
+- A crash is back in well under a second (0.37 s measured) with black in between and the slide
+  fading in from black, instead of 11–15 s of black or logo. systemd backs off a screen that keeps
+  failing (0.2 s, 0.45 s, 1 s, 2.2 s, then every 5 s; `RestartSteps=4`, `RestartMaxDelaySec=5s`,
+  systemd ≥ 254, trixie has 257): the failed trial of the check restarted it 687 times in 3 minutes
+  with a fixed 200 ms. systemd counts the restarts until the unit is started anew (at boot, and by
+  the screen guard's `systemctl restart`), not until a good run, so a second crash in one boot
+  comes back after 0.45 s and a third after 1 s. The screen guard stays, for a screen that hangs;
+  its 11 s default is unchanged (it could be shorter now).
 - Every renderer still draws the server's size; the screen now also shapes with the server's own
   code, so its rows are exactly as wide as measured. ADR 0031's open question of one rendering
   engine for the screen and every preview: this choice widens the gap it describes — the remote's
@@ -133,6 +140,31 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   `target/screen/frame.png`, and the remote's live preview shows the same stage.
 - No video (M9) without more work: HEVC backgrounds would need V4L2 stateless decoding onto a KMS
   plane, which WPE on Debian did not give for free either.
-- Not verified here, all in the hardware check: KMS on the Pi 5's vc4 with dumb buffers and page
-  flips, DRM master for an unprivileged unit, the kernel's forced mode kept, late display and HDMI
-  replug, frame time of a crossfade at 1080p60, memory over hours, boot to first frame, image size.
+- A large photo comes up noticeably later than text (a 4000×3000 JPEG is decoded on the Pi before
+  it is shown, as designed), and its decoded copy leaves the screen's memory higher after it is
+  gone (78 → 125 MB PSS). Decoding or scaling pictures to the screen's size (on upload on the
+  server, or when decoding) would help both; not done here.
+
+## Hardware check (pilot Pi 5, 2026-12-03)
+System v0.3.0-103-g3964ca7 installed as a system update over v0.3.0 with WPE (the trial committed
+30 s after start), later v0.3.0-104-gb65a51e with the cover fix. Full notes: the checklist.
+
+| | WPE WebKit (same Pi) | Native screen |
+|---|---|---|
+| Screen drawing after the kernel started | kiosk unit at 14.2 s (≈ 10.5 s connected, ADR 0027) | 9.9–10.2 s (server 10.07 s, connected 10.20 s) |
+| Mode | the kernel's 1080p60 | the kernel's 1080p60 (`crtc-2` 1920×1080@60, 148.5 MHz, our framebuffer); no repeated mode sets |
+| Crossfades, black, logo | smooth | smooth, no tearing, no bright flash, no dimming; render thread 7.2 % of a core on average, 25.5 % at most over 60 s of changes |
+| A killed screen | 15.5 s of black or logo until the guard acted | 0.37 s (SIGKILL), 0.38 s (SIGSEGV), then the slide fades in from black |
+| A hung screen (SIGSTOP) | — | the guard restarted it after 38.9 s (the server's 30 s idle timeout, then 11 s); drawing 0.17 s later |
+| Memory (PSS) | 239 MB; 228 → 269 MB over 2,000 changes | 78 MB after boot; 125 MB after a 12 Mpx photo; flat over 2,000 changes; 8 idle hours: **[to be measured, 2026-12-04; baseline 51.2 MB with the logo only]** |
+| System | root fs 410 MB, `system.erofs` 429 MB | root fs 249 MB, `system.erofs` 261 MB, `.sursum-system` 287 MB |
+
+Also passed: a late TV (`/healthz/trial` 200 while it was off; one mode set when the LG, which
+reports itself unplugged while off, came on), a 10 s HDMI pull, TV off/on and CEC standby/on with
+the screen holding the display, the server stopped for 30 s (slide kept, reconnect after 4.3 s
+without a transition), pictures, logo, calibration and exclusion zones, Polish text and rows broken
+at the smallest size, ℟ and ℣ drawn as boxes and logged once, a screen without the display never
+counting as connected, and a system update whose screen cannot start rolling back after 3 minutes.
+Found and fixed during the check: an item tapped under the logo or black let the old slide show
+through as the cover lifted (now content under a full cover changes at once). Decided by the
+maintainer: a restarted screen fades its slide in from black (kept).

@@ -23,9 +23,17 @@ SupplementaryGroups=video render
 # The screen shows black at once and waits for the server by itself (no wait script): opened
 # while the server is down it stays black, and it follows the server whenever it answers.
 ExecStart=/usr/lib/sursum/sursum-screen --server 127.0.0.1:80
-# Back well under a second after a crash; until then the kernel leaves the display black.
+# Back well under a second after a crash; until then the kernel leaves the display black. A screen
+# that cannot start at all backs off instead of restarting five times a second (687 restarts in
+# the 3 minutes of a failed trial on the pilot Pi): 0.2 s, 0.45 s, 1 s, 2.2 s, then every 5 s
+# (systemd 254+, trixie has 257). systemd counts these restarts until the unit is started anew:
+# at boot and at every `systemctl restart` (the screen guard's) the first restart is 0.2 s again;
+# a run that went well does not reset it (RESTART_RESET= came in systemd 258), so a second crash
+# in one boot comes back after 0.45 s and a third after 1 s.
 Restart=always
 RestartSec=200ms
+RestartSteps=4
+RestartMaxDelaySec=5s
 # The screen talks to the server on this machine only (CLAUDE.md rule 3: no network resources).
 IPAddressAllow=localhost
 IPAddressDeny=any

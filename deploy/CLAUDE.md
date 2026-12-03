@@ -35,8 +35,9 @@ way to run the screen (ADR 0023).
   (`deploy/kiosk/sursum-kiosk.service`, user `sursum-kiosk`, groups `video render`): part of the
   read-only system like the server, drawing on KMS/DRM with no compositor and no browser. It shows
   black at once and connects to the server by itself, so the unit needs no wait for the server.
-  `Restart=always`, `RestartSec=200ms` and no start limit: a crash is black for a moment, never a
-  unit that gave up. `/var/lib/sursum/kiosk.env` may set environment variables (e.g.
+  `Restart=always` with no start limit, `RestartSec=200ms` backing off to 5 s (`RestartSteps=4`,
+  `RestartMaxDelaySec=5s`, systemd ≥ 254): a crash is black for a moment, a screen that cannot
+  start retries every 5 s instead of five times a second, and the unit never gives up. `/var/lib/sursum/kiosk.env` may set environment variables (e.g.
   `RUST_LOG=debug`). The unit may reach localhost only (`IPAddressAllow=localhost`,
   `IPAddressDeny=any`). Never wait for anything in `ExecStartPre`: the unit would stay
   "activating" and hold up every unit ordered after it. The system update's trial is ordered after

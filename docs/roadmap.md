@@ -544,8 +544,15 @@ checklist in `android/README.md` has passed.
   `wait-for-server`, the WPE packages, `wpewebkit.yml`, its pin `image/wpewebkit.sha256` and
   `just wpe-debs` (the published release can be deleted after the hardware check),
   `e2e/wpe.Containerfile`, the screen suite's turn-taking lock (the parallel Chromium pass stays).
-  aarch64 build 4.5 MB. ⚠ Not run on a Pi yet: must not be merged before
-  [the hardware check](native-screen-hardware-check.md) passes on the pilot Pi
+  aarch64 build 4.5 MB. [Hardware check](native-screen-hardware-check.md) on the pilot Pi
+  (2026-12-03), all passed: screen drawing 9.9–10.2 s after the kernel started (WPE ≈ 10.5–14 s),
+  the kernel's 1080p60 kept, smooth crossfades at 7 % of a core, a killed screen back after
+  0.37 s (WPE 15.5 s), a hung one restarted by the guard after 39 s, a late TV, HDMI replug and
+  CEC fine, PSS 78 MB after boot and 125 MB after a 12 Mpx photo, flat over 2,000 changes (WPE
+  239 → 269 MB), root fs 249 MB (WPE 410 MB), a broken screen rolls its update back. Fixed on the
+  way: the old slide showing through as black or the logo lifted over a new item; a screen that
+  cannot start now backs off (it restarted 687 times in a 3-minute trial). ⚠ Still to come: the
+  8-hour idle memory reading (2026-12-04); then ADR 0032 is accepted and this is merged
 
 ## Later
 
