@@ -63,7 +63,8 @@ started them another way).
   driven with explicit times and painted offscreen at 1920×1080, pixels checked: black first frame,
   text at the server's size centred and as wide as measured, crossfade start, middle and exact end
   state, a crossfade cut short by a newer snapshot, reconnect without a transition, nothing live,
-  the gap, masks, black over a slide and moving on under it, the logo (size, place, a large one,
+  the gap, masks, black over a slide and moving on under it, an item tapped under the logo or
+  black (only the new content shows as the cover lifts), the logo (size, place, a large one,
   fade-out), pictures, a missing picture, a character outside the font (a box), the calibration
   card, a smaller mode. `tests/server.rs` runs the
   whole screen against a stand-in server: black before any server, the last slide kept while the

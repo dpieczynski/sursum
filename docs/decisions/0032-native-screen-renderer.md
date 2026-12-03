@@ -62,8 +62,12 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
 - **Semantics** (`stage.rs`), those of the web screen's `LayeredStage`: two opaque content layers;
   only the newest snapshot matters (a new one finishes a running crossfade and starts from there);
   the same slide again after a reconnect changes nothing; nothing live is black at once; the first
-  snapshot after start shows its overlay without a fade; black stays plain black, the logo stays
-  while its overlay fades out; masks above content, the overlay above masks, the test card above
+  snapshot after start shows its overlay without a fade (its slide fades in from black, also after
+  a restart of the screen: kept so after the check on the pilot Pi); content that changes while
+  black or the logo covers everything goes in without a crossfade, so a snapshot that lifts the
+  cover and changes the slide at once (an item tapped under the logo) fades the cover out over the
+  new content only, never over the old slide crossfading into it (seen on the pilot Pi, fixed);
+  black stays plain black, the logo stays while its overlay fades out; masks above content, the overlay above masks, the test card above
   everything; a picture or logo is fetched (`GET /assets/{id}`) and decoded before the snapshot that
   needs it is shown, and a newer snapshot meanwhile replaces it unseen (and cancels the fetch);
   only what a snapshot shows at once is waited for, so black, the logo or the test card never

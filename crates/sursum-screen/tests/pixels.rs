@@ -470,3 +470,97 @@ fn a_large_logo_takes_at_most_sixty_percent_of_the_content_rectangle() {
     assert!((545..=549).contains(&height), "{height} px high");
     assert!(((left + right) / 2).abs_diff(960) <= 1 && ((top + bottom) / 2).abs_diff(540) <= 1);
 }
+
+/// Lifts the cover (`cover`, with a red logo for `Overlay::Logo`) and changes the content to
+/// `next` in one snapshot, as tapping an item under black or the logo does, and checks every
+/// frame of the fade-out: nothing of the old slide may show, only the cover fading over the new
+/// content.
+fn lifting_the_cover_shows_only_the_new_content(
+    cover: Overlay,
+    next: Vec<Slide>,
+    next_picture: Option<Arc<Picture>>,
+) {
+    let start = Instant::now();
+    let mut painter = painter();
+    let logo = Arc::new(Picture::decode(&png(200, 100, [255, 0, 0, 255])).expect("a picture"));
+    let with = |state: ScreenState, picture: Option<Arc<Picture>>| {
+        let mut state = state;
+        state.logo = Some(AssetId("logo.png".into()));
+        Target { state, picture, logo: Some(Arc::clone(&logo)) }
+    };
+    let verse = vec![lyrics("v1#0", &["Stara zwrotka pod logo"])];
+    let mut stage = Stage::new(start);
+    stage.show(with(state(verse.clone(), 0, Overlay::None, 250), None), start);
+    let shown = start + Duration::from_secs(1);
+    stage.tick(shown);
+    let old = frame(&mut painter, &stage, shown);
+    stage.show(with(state(verse, 0, cover, 250), None), shown);
+    let covered = shown + Duration::from_secs(1);
+    stage.tick(covered);
+    let cover_frame = frame(&mut painter, &stage, covered);
+
+    let mut next_state = state(next, 0, Overlay::None, 250);
+    next_state.live.as_mut().expect("live").deck.deck_id = DeckId("next".into());
+    // Its own painter: a painter keeps layers by id, and each stage numbers its layers from 1.
+    let mut alone = Stage::new(start);
+    alone.show(with(next_state.clone(), next_picture.clone()), start);
+    let settled = start + Duration::from_secs(1);
+    alone.tick(settled);
+    let new = frame(&mut self::painter(), &alone, settled);
+
+    stage.show(with(next_state, next_picture), covered);
+    // Pixels the old slide lights and neither the cover nor the new content does.
+    let old_only: Vec<usize> = (0..old.len())
+        .filter(|byte| byte % 4 != 3 && old[*byte] > 0 && new[*byte] == 0 && cover_frame[*byte] == 0)
+        .collect();
+    assert!(!old_only.is_empty(), "the test needs pixels only the old slide lights");
+    for ms in (0..=300).step_by(10) {
+        let at = covered + Duration::from_millis(ms);
+        stage.tick(at);
+        let frame = frame(&mut painter, &stage, at);
+        let seen = old_only.iter().filter(|byte| frame[**byte] > 0).count();
+        assert_eq!(seen, 0, "the old slide shows {ms} ms into lifting the cover");
+    }
+    let end = covered + Duration::from_secs(1);
+    stage.tick(end);
+    assert_eq!(frame(&mut painter, &stage, end), new, "the new content alone in the end");
+}
+
+fn blue_picture() -> (Vec<Slide>, Option<Arc<Picture>>) {
+    // Narrower than the content rectangle, so the old verse's ends lie outside it.
+    let picture = Arc::new(Picture::decode(&png(100, 100, [0, 0, 255, 255])).expect("a picture"));
+    (vec![picture_slide("p.png")], Some(picture))
+}
+
+#[test]
+fn a_picture_tapped_under_the_logo_appears_without_the_old_slide() {
+    let (slides, picture) = blue_picture();
+    lifting_the_cover_shows_only_the_new_content(Overlay::Logo, slides, picture);
+}
+
+#[test]
+fn a_picture_tapped_under_black_appears_without_the_old_slide() {
+    let (slides, picture) = blue_picture();
+    lifting_the_cover_shows_only_the_new_content(Overlay::Black, slides, picture);
+}
+
+#[test]
+fn a_verse_tapped_under_the_logo_appears_without_the_old_slide() {
+    lifting_the_cover_shows_only_the_new_content(Overlay::Logo, vec![lyrics("v2#0", &["Inna"])], None);
+}
+
+#[test]
+fn without_a_cover_a_new_slide_still_crossfades() {
+    let start = Instant::now();
+    let mut stage = Stage::new(start);
+    stage.show(target(state(song(), 0, Overlay::None, 0)), start);
+    stage.show(target(state(song(), 1, Overlay::None, 250)), start);
+    assert!(stage.animating(start), "a crossfade, not a cut");
+    // A cover that is only part-way up does not count: the crossfade stays.
+    let mut stage = Stage::new(start);
+    stage.show(target(state(song(), 0, Overlay::None, 0)), start);
+    stage.show(target(state(song(), 0, Overlay::Black, 250)), start);
+    let halfway = start + Duration::from_millis(125);
+    stage.show(target(state(song(), 1, Overlay::None, 250)), halfway);
+    assert!(stage.view(halfway).incoming.is_some(), "under a half-raised cover the slide crossfades");
+}

@@ -10,6 +10,8 @@
 //! - a snapshot showing the slide already shown (a reconnect) changes nothing;
 //! - the first snapshot after start shows its overlay at once: fading it in would let the live
 //!   slide under black or the logo show for a moment;
+//! - content that changes while black or the logo hides everything goes in without a crossfade,
+//!   so lifting the cover in the same snapshot reveals only the new content;
 //! - with nothing live the screen is black, at once.
 //!
 //! Pictures arrive decoded with the [`Target`] (the feed waits for them), so nothing is shown
@@ -182,6 +184,9 @@ impl Stage {
         // Only the newest snapshot matters: a crossfade still running ends now.
         self.finish_crossfade();
         let Target { state, picture, logo } = target;
+        // Whether black or the logo hides the content completely right now, before this snapshot
+        // starts lifting it.
+        let covered = self.overlay_fade.opacity(now) >= 1.0;
         self.set_overlay(state.overlay, state.transition_ms, now);
         self.logo = logo;
         self.layout = state.layout.clone();
@@ -205,7 +210,10 @@ impl Stage {
             return;
         }
         self.next_layer += 1;
-        if state.transition_ms == 0 {
+        // New content under a cover that hides everything goes in at once: a snapshot that also
+        // lifts the cover (a picture tapped under the logo) would otherwise fade the cover out
+        // over the old slide crossfading into the new one, so the old slide would show again.
+        if state.transition_ms == 0 || covered {
             self.front = Some(incoming);
             self.transitions += 1;
         } else {
