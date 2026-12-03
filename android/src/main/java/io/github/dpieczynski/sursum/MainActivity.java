@@ -48,6 +48,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     /** How long to wait before trying an address again that did not answer. */
     private static final long RETRY_MS = 5_000;
 
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable retry = this::retryAddress;
     /** The few small requests that check a device's identity; never on the main thread. */
@@ -57,6 +58,29 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     private View findView;
     private TextView status;
     private EditText addressField;
+    /** Android 17 without the local network permission: opens the system's device picker. */
+    private View pickButton;
+    /** After the second refusal the system no longer asks: this opens the app's settings. */
+    private View settingsButton;
+    /**
+     * Whether the app may browse and reach the whole local network ({@link LocalNetwork}): always
+     * below Android 17. Without it only a device chosen in the system's picker is reachable.
+     */
+    private boolean broadAccess;
+    /**
+     * The local network permission was refused for good: Android no longer asks, only the app's
+     * settings can allow it. Derived from the request history, so it survives a restart.
+     */
+    private boolean askingIsOver;
+    /** The picker opens by itself once, at the first start; afterwards only on request. */
+    private boolean pickerOffered;
+    /** A typed address waiting for the local network permission. */
+    private String typedWaiting;
+    /**
+     * What the app last put into the address field, or the operator last sent with Połącz:
+     * anything else there was typed and stays ({@link AddressField}).
+     */
+    private String filledAddress;
     private DeviceFinder finder;
     private WebView web;
     /** The device being loaded or shown, as "host[:port]"; null before the first try. */
@@ -67,6 +91,11 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     private boolean loadFailed;
     /** True while checking whether a device at a new address is the one this tablet is paired with. */
     private boolean checking;
+    /**
+     * True while the app tries the address on its own before the WebView loads it (Android 17
+     * without the permission, {@link #connect}); {@link #loading} is true meanwhile too.
+     */
+    private boolean probing;
     /** Counts connection attempts, so a check that was overtaken does not connect any more. */
     private int attempt;
     private boolean resumed;
@@ -85,6 +114,10 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         findView = findViewById(R.id.find);
         status = findViewById(R.id.status);
         addressField = findViewById(R.id.address);
+        pickButton = findViewById(R.id.pick);
+        pickButton.setOnClickListener(view -> pick());
+        settingsButton = findViewById(R.id.settings);
+        settingsButton.setOnClickListener(view -> openSettings());
         root.setOnApplyWindowInsetsListener(this::keepAboveKeyboard);
         findViewById(R.id.connect).setOnClickListener(view -> connectTyped());
         addressField.setOnEditorActionListener((view, action, event) -> {
@@ -101,13 +134,105 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
         }
+        broadAccess = LocalNetwork.allowed(this);
+        if (broadAccess) {
+            memory.setRefusedLocalNetwork(false); // allowed while the app was not running
+        }
+        askingIsOver = !broadAccess && LocalNetwork.refusedForGood(
+                memory.refusedLocalNetwork(), LocalNetwork.mayAskAgain(this));
+        showAccessButtons();
+        begin();
+    }
+
+    /** Opens the device the remote last loaded from, or waits for discovery. */
+    private void begin() {
         String remembered = memory.loaded();
         if (remembered != null) {
-            addressField.setText(remembered);
+            fillAddress(remembered);
             connect(remembered, null);
         } else {
             status.setText(R.string.searching);
         }
+    }
+
+    /** Android 17 without the permission: the picker and, after a final refusal, the settings. */
+    private void showAccessButtons() {
+        pickButton.setVisibility(broadAccess ? View.GONE : View.VISIBLE);
+        settingsButton.setVisibility(!broadAccess && askingIsOver ? View.VISIBLE : View.GONE);
+    }
+
+    private void openSettings() {
+        try {
+            startActivity(LocalNetwork.settings(this));
+        } catch (ActivityNotFoundException noSettings) {
+            // Nothing to open; the text says where the permission is.
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+            int[] results) {
+        if (requestCode != LocalNetwork.REQUEST || broadAccess) {
+            return; // or already taken up by onResume (allowed in the settings meanwhile)
+        }
+        // Asked again rather than read from the results: the operator may have allowed it in
+        // the settings while the question was open, which ends the question without an answer.
+        if (LocalNetwork.allowed(this)) {
+            localNetworkAllowed();
+        } else if (results.length > 0) {
+            memory.setRefusedLocalNetwork(true);
+            askingIsOver = !LocalNetwork.mayAskAgain(this);
+            // typedWaiting stays: allowing it in the settings later still connects there.
+            status.setText(R.string.local_network_refused);
+            showAccessButtons();
+        } // no answer at all: the question was interrupted, which is not a refusal
+    }
+
+    /**
+     * Allowed now, from the question or in the settings: discovery browses every device, and a
+     * typed address waiting for it is tried.
+     */
+    private void localNetworkAllowed() {
+        broadAccess = true;
+        askingIsOver = false;
+        memory.setRefusedLocalNetwork(false);
+        showAccessButtons();
+        if (findView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (resumed) {
+            finder.restart();
+        }
+        if (typedWaiting != null) {
+            String typed = typedWaiting;
+            typedWaiting = null;
+            filledAddress = addressField.getText().toString(); // sent now: show where it goes
+            reach(null, typed);
+        } else if (!checking) {
+            // The refusal text must not outlive the refusal.
+            status.setText(loading ? getString(R.string.connecting, address)
+                    : getString(R.string.searching));
+        }
+    }
+
+    /** Shows the address the app connects to, unless the operator has typed another one. */
+    private void fillAddress(String target) {
+        if (AddressField.mayFill(addressField.getText().toString(), filledAddress)) {
+            addressField.setText(target);
+            filledAddress = target;
+        }
+    }
+
+    /** The system's picker; the address field gives up the focus so the choice is taken up. */
+    private void pick() {
+        releaseAddressField();
+        finder.pick();
+    }
+
+    private void releaseAddressField() {
+        addressField.clearFocus();
+        getSystemService(InputMethodManager.class)
+                .hideSoftInputFromWindow(addressField.getWindowToken(), 0);
     }
 
     /**
@@ -134,14 +259,26 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     }
 
     private void connectTyped() {
-        String typed = DeviceAddress.fromTyped(addressField.getText().toString());
+        String shown = addressField.getText().toString();
+        String typed = DeviceAddress.fromTyped(shown);
         if (typed == null) {
             status.setText(R.string.bad_address);
             return;
         }
-        addressField.clearFocus();
-        getSystemService(InputMethodManager.class)
-                .hideSoftInputFromWindow(addressField.getWindowToken(), 0);
+        releaseAddressField();
+        if (!broadAccess) {
+            // The picker cannot vouch for a typed address: only the permission reaches it.
+            // Kept, so allowing it (also later, in the settings) connects there.
+            typedWaiting = typed;
+            if (askingIsOver) {
+                status.setText(R.string.local_network_refused); // Android would not ask
+                return;
+            }
+            status.setText(R.string.local_network_typed);
+            LocalNetwork.ask(this);
+            return; // still the operator's: a retry meanwhile must not overwrite it
+        }
+        filledAddress = shown; // sent: from now on the app may show where it connects
         reach(null, typed);
     }
 
@@ -166,10 +303,11 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         }
         main.removeCallbacks(retry);
         loading = false;
+        probing = false;
         web.stopLoading(); // an earlier load must not finish over the check
         checking = true;
         int mine = ++attempt;
-        addressField.setText(byAddress);
+        fillAddress(byAddress);
         status.setText(getString(R.string.connecting, byAddress));
         network.execute(() -> {
             boolean same = PairingMove.proves(byAddress, server, token);
@@ -209,14 +347,40 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     private void connect(String target, String then) {
         main.removeCallbacks(retry);
         checking = false;
-        attempt++;
+        int mine = ++attempt;
         address = target;
         fallback = then;
-        addressField.setText(target);
+        fillAddress(target);
         loading = true;
         loadFailed = false;
         status.setText(getString(R.string.connecting, target));
-        web.loadUrl(DeviceAddress.remoteUrl(target));
+        probing = !broadAccess;
+        if (!probing) {
+            web.loadUrl(DeviceAddress.remoteUrl(target));
+            return;
+        }
+        // Android 17 without the permission: only a device chosen in the picker is reachable.
+        // A blocked address does not refuse, it stays silent, and the WebView waits minutes
+        // before it gives up (seen in the emulator), with the find screen stuck on "Łączę".
+        // So the app tries the address on its own connection first (3 s) and lets the WebView
+        // load only an address that answers; otherwise the find screen says so and retries.
+        // It may also keep the WebView from holding on to a stalled connection after a pick
+        // (seen once, in an emulator session with unreliable networking; unconfirmed).
+        network.execute(() -> {
+            boolean reachable = LocalNetwork.reaches(target);
+            main.post(() -> {
+                if (mine != attempt || isDestroyed()) {
+                    return; // overtaken by another connection, or the app is closing
+                }
+                probing = false;
+                if (reachable) {
+                    web.loadUrl(DeviceAddress.remoteUrl(target));
+                } else {
+                    loading = false;
+                    showFind(getString(R.string.cannot_connect, target));
+                }
+            });
+        });
     }
 
     /**
@@ -224,12 +388,24 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
      * the name resolves; where it does not, the pairing moves to the new address ({@link #reach}).
      */
     @Override
-    public void onFound(String byName, String byAddress) {
-        boolean busy = checking || (loading && (byAddress.equals(address)
-                || byAddress.equals(fallback) || (byName != null && byName.equals(address))));
-        if (findView.getVisibility() == View.VISIBLE && !addressField.hasFocus() && !busy) {
-            reach(byName, byAddress);
+    public void onFound(String found, String byAddress, boolean picked) {
+        if (isDestroyed()) {
+            return; // a pick resolved after the app closed
         }
+        // Without the permission a .local name does not resolve; only the picked device's IP
+        // addresses are reachable.
+        String byName = broadAccess ? found : null;
+        if (!FoundDevice.connects(findView.getVisibility() == View.VISIBLE,
+                addressField.hasFocus(), checking, loading, probing, address, fallback, byName,
+                byAddress, picked)) {
+            return;
+        }
+        if (picked) {
+            typedWaiting = null; // the operator chose this device instead
+            filledAddress = addressField.getText().toString(); // so the field shows it
+            releaseAddressField();
+        }
+        reach(byName, byAddress);
     }
 
     private void retryAddress() {
@@ -240,6 +416,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
     }
 
     private void showRemote() {
+        typedWaiting = null; // a later grant must not leave the remote for a typed address
         findView.setVisibility(View.GONE);
         finder.stop();
         memory.setLoaded(address);
@@ -264,9 +441,22 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         status.setText(message);
         findView.setVisibility(View.VISIBLE);
         if (resumed) {
-            finder.start();
-            main.postDelayed(retry, RETRY_MS);
+            search();
         }
+    }
+
+    /**
+     * Discovery, and in a while another try at the address that did not answer. On Android 17
+     * without the permission, at the first start, the system's picker opens by itself once.
+     */
+    private void search() {
+        finder.start();
+        if (!broadAccess && !pickerOffered && memory.loaded() == null) {
+            pickerOffered = true;
+            finder.pick();
+        }
+        main.removeCallbacks(retry);
+        main.postDelayed(retry, RETRY_MS);
     }
 
     private final class RemoteClient extends WebViewClient {
@@ -308,7 +498,7 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (!loading || !DeviceAddress.isOnDevice(url, address)) {
+            if (!loading || probing || !DeviceAddress.isOnDevice(url, address)) {
                 return;
             }
             loading = false;
@@ -456,9 +646,11 @@ public final class MainActivity extends Activity implements DeviceFinder.Listene
         resumed = true;
         web.onResume();
         enterImmersive();
+        if (!broadAccess && LocalNetwork.allowed(this)) {
+            localNetworkAllowed(); // allowed in the settings meanwhile
+        }
         if (findView.getVisibility() == View.VISIBLE) {
-            finder.start();
-            main.postDelayed(retry, RETRY_MS);
+            search();
         }
     }
 

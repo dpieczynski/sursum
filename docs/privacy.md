@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Polityka prywatności / Privacy policy — sursum
 
-Obowiązuje od 27 listopada 2026. / Effective 27 November 2026.
+Obowiązuje od 2 grudnia 2026. / Effective 2 December 2026.
 
 ## Polski
 
@@ -25,7 +25,10 @@ usuwa je. Pliki, które sam pobierzesz z pilota (eksport biblioteki, kopia zapas
 folderu Pobrane na tablecie.
 
 **Uprawnienia.** Internet (połączenie z urządzeniem w sieci lokalnej) i wibracje (krótka
-wibracja przy dotknięciu, jeśli ją włączysz). Aplikacja nie korzysta z lokalizacji, aparatu,
+wibracja przy dotknięciu, jeśli ją włączysz). Od Androida 17 urządzenie wybierasz z systemowej
+listy, co nie wymaga żadnego uprawnienia; tylko gdy wpiszesz adres ręcznie, aplikacja prosi o
+dostęp do sieci lokalnej (Android nazywa go „urządzeniami w pobliżu”). Aplikacja łączy się
+wtedy tylko z urządzeniem sursum i nie określa położenia żadnych urządzeń. Aplikacja nie korzysta z lokalizacji, aparatu,
 mikrofonu, kontaktów ani konta Google.
 
 **Dzieci.** Aplikacja nie jest skierowana do dzieci i nie zbiera danych nikogo.
@@ -55,7 +58,10 @@ to another tablet. Uninstalling the app (or clearing its data) deletes them. Fil
 remote yourself (library export, backup) go to the tablet's Downloads folder.
 
 **Permissions.** Internet (to reach the device on the local network) and vibration (a short
-vibration on touch, if you turn it on). The app does not use location, camera, microphone,
+vibration on touch, if you turn it on). From Android 17 you choose the device from the system's
+list, which needs no permission; only when you type an address by hand does the app ask for
+local network access (Android calls it "nearby devices"). The app then connects only to the
+sursum device and never determines where any device is. The app does not use location, camera, microphone,
 contacts or your Google account.
 
 **Children.** The app is not directed at children and collects no one's data.

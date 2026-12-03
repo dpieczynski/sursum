@@ -61,28 +61,58 @@ final class PairingMove {
             return false; // not an IPv4 address, or another device: the key is not even sent
         }
         try {
-            String tokenHash = sha256Hex(token);
+            String tokenHash = tokenHash(token);
             String nonce = randomHex(16);
             JSONObject question = new JSONObject()
-                    .put("key", sha256Hex("sursum-pairing-key\n" + tokenHash))
+                    .put("key", pairingKey(tokenHash))
                     .put("nonce", nonce);
             JSONObject answer = request(address, "/api/identity/proof", question);
-            if (answer == null || !serverId.equals(answer.optString("server_id"))) {
-                return false;
-            }
-            // The server writes the address one way (as ipv4Endpoint does), so the string the
-            // proof covers must be exactly the address this question went to.
-            String reached = answer.optString("address");
-            if (!reachedHere.equals(reached)) {
-                return false; // an answer for another address, e.g. relayed from the real device
-            }
-            byte[] expected = hmacHex(tokenHash,
-                    "sursum-pairing-proof\n" + serverId + "\n" + reached + "\n" + nonce);
-            byte[] given = answer.optString("proof").getBytes(StandardCharsets.US_ASCII);
-            return MessageDigest.isEqual(expected, given);
-        } catch (JSONException | GeneralSecurityException impossible) {
+            return answer != null && accepts(serverId, reachedHere, tokenHash, nonce,
+                    answer.optString("server_id"), answer.optString("address"),
+                    answer.optString("proof"));
+        } catch (JSONException impossible) {
             return false;
         }
+    }
+
+    /**
+     * Whether the server's answer proves the pairing: it names the expected server, the address
+     * the question went to ({@code reachedHere}, written as {@link DeviceAddress#ipv4Endpoint}
+     * writes it, which is how the server writes its own address) and carries the HMAC over
+     * both and the nonce. An answer for another address, e.g. relayed from the real device, is
+     * refused even when its proof is right.
+     */
+    static boolean accepts(String serverId, String reachedHere, String tokenHash, String nonce,
+            String answeredServer, String answeredAddress, String answeredProof) {
+        if (!serverId.equals(answeredServer) || !reachedHere.equals(answeredAddress)) {
+            return false;
+        }
+        byte[] expected = proof(tokenHash, serverId, reachedHere, nonce)
+                .getBytes(StandardCharsets.US_ASCII);
+        byte[] given = answeredProof.getBytes(StandardCharsets.US_ASCII);
+        return MessageDigest.isEqual(expected, given);
+    }
+
+    /** What the server stores for a pairing token: its SHA-256 as lowercase hex. */
+    static String tokenHash(String token) {
+        return sha256Hex(token);
+    }
+
+    /**
+     * The pairing's public name, sent to ask for the proof: SHA-256 of a fixed prefix and the
+     * token hash, so the token hash itself never leaves the device.
+     */
+    static String pairingKey(String tokenHash) {
+        return sha256Hex("sursum-pairing-key\n" + tokenHash);
+    }
+
+    /**
+     * The proof the real device gives: HMAC-SHA256 keyed with the token hash's ASCII hex over
+     * the server's identity, the address the question reached and the nonce, as lowercase hex.
+     */
+    static String proof(String tokenHash, String serverId, String address, String nonce) {
+        return hmacHex(tokenHash.getBytes(StandardCharsets.US_ASCII),
+                "sursum-pairing-proof\n" + serverId + "\n" + address + "\n" + nonce);
     }
 
     /** The pairing token the WebView keeps for this address, or null if it is not paired there. */
@@ -132,7 +162,7 @@ final class PairingMove {
      * again. The same host never: cookies ignore the port, so deleting it there would delete
      * the copy just made.
      */
-    private static boolean forgetsOld(String from, String to) {
+    static boolean forgetsOld(String from, String to) {
         String old = DeviceAddress.ipv4Host(from);
         return old != null && !old.equals(DeviceAddress.ipv4Host(to));
     }
@@ -191,18 +221,24 @@ final class PairingMove {
         return out.toString("UTF-8");
     }
 
-    private static String sha256Hex(String text) throws GeneralSecurityException {
-        return hex(MessageDigest.getInstance("SHA-256")
-                .digest(text.getBytes(StandardCharsets.UTF_8)));
+    private static String sha256Hex(String text) {
+        try {
+            return hex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException missing) {
+            throw new IllegalStateException("every Java platform has SHA-256", missing);
+        }
     }
 
-    /** HMAC-SHA256 keyed with the token hash's ASCII hex, as lowercase hex bytes. */
-    private static byte[] hmacHex(String tokenHash, String message)
-            throws GeneralSecurityException {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(tokenHash.getBytes(StandardCharsets.US_ASCII), "HmacSHA256"));
-        return hex(mac.doFinal(message.getBytes(StandardCharsets.UTF_8)))
-                .getBytes(StandardCharsets.US_ASCII);
+    /** HMAC-SHA256 (RFC 2104) as lowercase hex; the server's own is checked against RFC 4231. */
+    static String hmacHex(byte[] key, String message) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            return hex(mac.doFinal(message.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException missing) {
+            throw new IllegalStateException("every Java platform has HmacSHA256", missing);
+        }
     }
 
     private static String randomHex(int bytes) {

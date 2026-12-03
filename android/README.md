@@ -39,9 +39,20 @@ ADR.
   which the app refuses. Then, and for any other device, the app connects as before (the PIN
   form for an unpaired tablet). The check is `PairingMove.java`; the format is in
   `docs/protocol.md`.
+- **Android 17: the system's device picker first.** The app targets API 37, so on Android 17
+  and later it reaches nothing on the local network unless the operator chose the device in the
+  system's picker, or the app holds the runtime permission `ACCESS_LOCAL_NETWORK` ("nearby
+  devices"). At the first start the picker opens by itself, and **Wybierz urządzenie** opens it
+  again. A chosen device stays reachable without the permission (WebView and the app's own
+  requests), and later starts find it again silently, also at a new address. Only a typed
+  address needs the permission: the app asks when the operator taps Połącz, with a Polish
+  reason; after the final refusal the find screen offers **Otwórz ustawienia**, also after a
+  restart, and allowing it there connects to the typed address. Without the permission the app does not try the `.local` name. Older Androids
+  behave as before. The code is `LocalNetwork.java` and `DeviceFinder.pick`.
 - **Find screen.** While no remote has loaded, a find screen (Polish) covers the WebView. When
-  a load fails, it says so and tries the same address again every 5 s. It also connects to any
-  device that discovery reports.
+  a load fails, it says so and tries the same address again every 5 s. An address the operator
+  types stays in the field until it is sent with Połącz; the retries do not overwrite it. It
+  also connects to any device that discovery reports.
 - **Screen and navigation.** `FLAG_KEEP_SCREEN_ON` keeps the screen awake; the web Wake Lock
   API is not used. The app runs in immersive full screen; a swipe shows the system bars for a
   moment. Back moves between the remote's views (its URL fragments) and never leaves the app.
@@ -58,7 +69,7 @@ ADR.
 ## Build and install
 
 ```sh
-just android            # target/android/sursum-debug.apk (debug-signed), also runs Android lint
+just android            # target/android/sursum-debug.apk (debug-signed), Android lint, JVM tests
 just android-install    # adb install -r on a tablet connected over USB (or `adb connect`)
 ```
 
@@ -69,13 +80,22 @@ cache and the debug signing key are kept in `~/.cache/sursum-android`. Keep that
 tablet refuses to update the app over one signed with a different key, and uninstalling the
 app deletes its pairing. Building accepts the Android SDK licence (`sdkmanager --licenses`).
 
+The JVM unit tests (`android/src/test/`, plain JUnit 4, test-only: never in the APK) cover
+`DeviceAddress` and the pairing proof of `PairingMove`, pinned to the same values as the
+server's tests in `crates/sursum-server/src/identity.rs` (the RFC 4231 HMAC vectors and the
+ADR 0028 example), so a format change on either side fails a test. Their reports are in
+`target/android/build/reports/tests/`.
+
 Debug builds allow `chrome://inspect` from a PC over USB. That is how the remote's console can
 be read on the tablet.
 
-Versions: compileSdk 37, targetSdk 36, minSdk 24 (Android 7.0). Not targeting 37 yet:
-apps that target Android 17 need the `ACCESS_LOCAL_NETWORK` runtime permission to reach the
-device. Below 37, the `INTERNET` permission grants it implicitly
-([developer.android.com](https://developer.android.com/privacy-and-security/local-network-permission)).
+Versions: compileSdk 37, targetSdk 37, minSdk 24 (Android 7.0). Targeting Android 17 makes
+the local network a runtime permission
+([developer.android.com](https://developer.android.com/privacy-and-security/local-network-permission));
+below 37 `INTERNET` grants it implicitly. The maintainer chose the newest target (ADR 0029,
+2026-12-02). Google Play's Local Network Permission policy (effective 25 August 2027) requires a
+Play Console declaration for the permission, explaining why the device picker is not enough
+(here: typed addresses on networks that filter multicast).
 
 ## Release key, Google Play and developer verification
 
@@ -230,6 +250,45 @@ step; only one `sursum` service may be announced at a time.
 The name-first path cannot be checked on a phone that does not resolve `.local` names; on a
 tablet that does (checklist item 2), item 10 covers it.
 
+## Checked in emulators, Android 17 (2026-12-02)
+
+Android 17 (API 37) AOSP x86_64 tablet image, WebView 145, the app at targetSdk 37. The `google_apis`
+image of API 37 (revision 8) did not boot: its system_server crashes on an unknown feature flag.
+Two emulator instances shared one emulated Wi-Fi network (10.0.2.16 and 10.0.2.17); a
+throwaway test app on the second announced `_sursum._tcp` and served a page, `/api/identity`
+and a download. The release server on the laptop was reached at 10.0.2.2:18080. Traffic to the
+emulator's own address is not treated as local network, so the second instance was needed.
+
+| Check | Result |
+|---|---|
+| Permission after install | `ACCESS_LOCAL_NETWORK: granted=false`, a runtime permission |
+| First start | the system picker opens by itself ("sursum wants to connect to a device on your local network") |
+| Without permission and pick | the WebView never reaches the other host: "Łączę z…" stays, no request arrives |
+| Picked, no permission | the remote page loads from the other host and `GET /api/identity` arrives; still `granted=false` |
+| Start again | the picked device loads at once; with its address gone, discovery of approved devices found it again by itself |
+| Picker cancelled | find screen with Wybierz urządzenie, the address field and Połącz |
+| Typed address, no permission | the system asks ("…find, connect to, and determine the relative position of nearby devices?") |
+| First refusal, second refusal | the refusal text; after the second also **Otwórz ustawienia** |
+| Restarted after the final refusal | **Otwórz ustawienia** shows at once |
+| Allowed from outside while the question is open | the typed address loads the remote (PIN form of the real server) |
+| A download through `DownloadManager` | **fails**: after a pick, with the permission, and with targetSdk 36 alike; the system's download process (`android.process.media`, targetSdk 37) holds only `INTERNET` and times out |
+
+Re-checked after the second review (same setup, 2026-12-03):
+
+| Check | Result |
+|---|---|
+| A question interrupted (app stopped while it was open), then restarted | no settings button; Połącz asks again |
+| Two refusals, Otwórz ustawienia, allowed there, back | the typed address loads the remote (PIN form) at once |
+| The grant revoked, restarted | no settings button; Połącz asks Android (which answered by itself here, after the earlier final refusal), then the settings button |
+| A remembered address that is blocked | the app's own 3 s probe fails, "Nie udało się połączyć…", the WebView never tries it |
+| Why the probe | a WebView load of a blocked address waits minutes before it fails (here `ERR_CONNECTION_TIMED_OUT` after about two minutes); ⚠ that a reload after a pick reuses the stalled connection was seen once, but only while networking between the instances was unreliable, and round 2 saw a hanging load finish about 20 s after a pick |
+| Pick → probe → remote, end to end | ⚠ not shown in this round: TCP between the two emulator instances failed even with `ACCESS_LOCAL_NETWORK` granted (the other instance received the SYNs and did not answer). The app logged the pick and started a new probe at once; no probe succeeding after a pick was observed. Round 2 showed the app's own connections (`HttpURLConnection`) reaching a picked device |
+
+So on Android 17 library exports and backups cannot be downloaded through `DownloadManager`;
+that needs a download inside the app (open in roadmap A1). Not checked: the picker with the
+Pi's Avahi announcement, a pick across a reboot or a DHCP change on real hardware, the pairing
+move, and a real tablet.
+
 ## Checklist for one parish tablet
 
 Install the image with the Avahi file (`just image`, or a system update built from this
@@ -282,10 +341,18 @@ Android and WebView versions (Settings → Apps → Android System WebView).
    on, does a tap on Dalej vibrate?
 12. **Files.** Ustawienia: download the library export and a backup. Do they land in Downloads
     with their names (`biblioteka.sursum`, `….sursum-backup`)? Upload a logo picture with the
-    file picker. Optionally pick a `.sursum-system` file and cancel at the confirmation.
+    file picker. Optionally pick a `.sursum-system` file and cancel at the confirmation. On
+    Android 17 and later the downloads are expected to fail (see the emulator check above).
 13. **Text size.** Set Android's font size to the largest. The remote must look the same as
     before (the app pins the WebView's text zoom to 100 %).
 14. **Overnight.** Leave the tablet on the charger with the remote open overnight. In the
     morning: is it still connected, and did the battery or charger behave?
+
+15. **Device picker and local network permission (Android 17 and later).** Install fresh: the
+    system's picker opens; choose the device and the remote opens without any permission
+    question. Close the app, reboot the Pi with another address, start the app: the remote
+    opens without the picker or the PIN. Then type an address: the app asks for nearby
+    devices; refuse twice, restart the app: Otwórz ustawienia shows; allow it there and the
+    typed address works. Note the wording of the picker and the question in Polish.
 
 Report what failed and how, with the tablet model and the Android and WebView versions.

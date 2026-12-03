@@ -4,6 +4,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 and later: asked for only when an address is typed; a device chosen in the
+         system's picker needs no permission (LocalNetwork). Older Androids ignore it. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- navigator.vibrate in the WebView needs it; a normal permission, never asked for. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

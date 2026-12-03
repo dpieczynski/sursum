@@ -514,8 +514,19 @@ checklist in `android/README.md` has passed.
 - [ ] The Play track for the parishes (internal or closed testing needs a Google account per
   tablet; production needs the 12-tester, 14-day closed test first), or the signed APK from a
   GitHub release until then
-- [ ] Before a Play update after the yearly target-level deadline: targetSdk 37 and the
-  `ACCESS_LOCAL_NETWORK` runtime permission ⚠ deadline to check in Play Console
+- [ ] Android 17: targetSdk 37 (maintainer's decision, 2026-12-02), the system's device picker
+  first, `ACCESS_LOCAL_NETWORK` only for typed addresses (ADR 0029 amendment). Built and
+  checked in two Android 17 emulators (AOSP, WebView 145). ⚠ The shipped picker path (pick,
+  the app's 3 s probe, then the remote) is not shown end to end: networking between the
+  emulators failed in the last round. ⚠ Not yet on a real Android 17 tablet with the Pi
+  (checklist item 15). ⚠ Google Play: the Local Network Permission policy
+  (effective 25 August 2027) needs a Play Console declaration for the typed-address use; the
+  API 37 target deadline (expected 31 August 2027) is not yet on Google's page
+- [x] JVM unit tests for `DeviceAddress` and `PairingMove`'s proof (plain JUnit 4, test-only),
+  pinned to the server's HMAC test values, run by `just android`
+- [ ] Downloads on Android 17: `DownloadManager` cannot reach the device there, whatever the
+  app targets (the system's download process lacks `ACCESS_LOCAL_NETWORK`; seen in the
+  emulator); library exports and backups need a download inside the app
 
 ## T1 — From the technology review (2026-12-02)
 

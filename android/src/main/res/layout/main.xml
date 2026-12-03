@@ -33,10 +33,21 @@
         android:textSize="18sp" />
 
     <ProgressBar
+        android:id="@+id/progress"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginVertical="16dp"
         android:indeterminate="true" />
+
+    <!-- Android 17 without the local network permission: the system's device picker
+         (DeviceFinder.pick). -->
+    <Button
+        android:id="@+id/pick"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="@string/pick"
+        android:visibility="gone" />
 
     <EditText
         android:id="@+id/address"
@@ -58,6 +69,16 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="@string/connect" />
+
+    <!-- Android 17 without the local network permission (LocalNetwork): the settings, once
+         Android no longer asks for it. -->
+    <Button
+        android:id="@+id/settings"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/open_settings"
+        android:visibility="gone" />
 
     <TextView
         android:layout_width="wrap_content"

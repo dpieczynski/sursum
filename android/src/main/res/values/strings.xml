@@ -11,5 +11,9 @@
     <string name="connect">Połącz</string>
     <string name="same_network">Tablet i urządzenie muszą być w tej samej sieci.</string>
     <string name="downloading">Pobieranie: %1$s</string>
+    <string name="local_network_refused">Bez dostępu do urządzeń w pobliżu wpisany adres nie zadziała. Wybierz urządzenie z listy albo zezwól na dostęp w ustawieniach aplikacji, w uprawnieniach.</string>
+    <string name="local_network_typed">Wpisany adres wymaga dostępu do urządzeń w pobliżu (aplikacja nie określa ich położenia). Urządzenie wybrane z listy działa bez tego.</string>
+    <string name="pick">Wybierz urządzenie</string>
+    <string name="open_settings">Otwórz ustawienia</string>
     <string name="no_file_picker">Brak aplikacji do wybierania plików.</string>
 </resources>
