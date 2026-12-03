@@ -490,6 +490,44 @@ was prepared without hardware on 2026-11-18 and taken out of scope a day later: 
 - [x] ADR 0021: the remote joins the WebKit API contract of ADR 0015
 - Removed with ADR 0023: the minimum iPadOS version, the iPad Simulator workflow (written, never run), the real-device checklist and the guide section
 
+## A1 — Android launcher (spike, 2026-11-25)
+
+A small Android app (`android/`, plain Java, no libraries) that finds the device by DNS-SD and
+opens the remote full screen. ADR 0029 (proposed 2026-11-29) reverses plan §11.2's rejection of
+"option E" and records Google Play with our own signing key; it is accepted once the tablet
+checklist in `android/README.md` has passed.
+
+- [x] Launcher: DNS-SD discovery (`_sursum._tcp`, Avahi file in the image), typed address as a
+  fallback, find screen, immersive, screen kept on, Back between the remote's views, file
+  pickers and downloads; `just android`, `just android-install`, release key and Google Play
+  internal testing (`just android-key`, `just android-release`); privacy policy
+  (`docs/privacy.md`). Checked in an emulator (2026-11-26) and on a Pixel 10 Pro, Android 17
+  (2026-11-27): `.local` names do not resolve in its WebView
+- [x] The pairing survives a new device address (ADR 0028, proposed): server identity kept like
+  the PIN, `GET /api/identity`, `POST /api/identity/proof` bound to the reached address; the
+  launcher moves its cookie only after the proof. Server tests pass; ⚠ not yet checked on a phone
+  (simulator steps with several IP addresses in `android/README.md`)
+- [x] The launcher ADR (0029, proposed 2026-11-29): a thin WebView launcher without domain logic,
+  the browser still supported, Google Play from the verified account, Play App Signing with our
+  own release key, which also signs APKs outside Play
+- [ ] The tablet checklist on a real parish tablet, then ADR 0028 and ADR 0029 accepted
+- [ ] The Play track for the parishes (internal or closed testing needs a Google account per
+  tablet; production needs the 12-tester, 14-day closed test first), or the signed APK from a
+  GitHub release until then
+- [ ] Android 17: targetSdk 37 (maintainer's decision, 2026-12-02), the system's device picker
+  first, `ACCESS_LOCAL_NETWORK` only for typed addresses (ADR 0029 amendment). Built and
+  checked in two Android 17 emulators (AOSP, WebView 145). ⚠ The shipped picker path (pick,
+  the app's 3 s probe, then the remote) is not shown end to end: networking between the
+  emulators failed in the last round. ⚠ Not yet on a real Android 17 tablet with the Pi
+  (checklist item 15). ⚠ Google Play: the Local Network Permission policy
+  (effective 25 August 2027) needs a Play Console declaration for the typed-address use; the
+  API 37 target deadline (expected 31 August 2027) is not yet on Google's page
+- [x] JVM unit tests for `DeviceAddress` and `PairingMove`'s proof (plain JUnit 4, test-only),
+  pinned to the server's HMAC test values, run by `just android`
+- [ ] Downloads on Android 17: `DownloadManager` cannot reach the device there, whatever the
+  app targets (the system's download process lacks `ACCESS_LOCAL_NETWORK`; seen in the
+  emulator); library exports and backups need a download inside the app
+
 ## T1 — From the technology review (2026-12-02)
 
 - [ ] Text fitting on the server (ADR 0031): `sursum_core::fit` chooses each deck's font size (and,
