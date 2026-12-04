@@ -88,7 +88,7 @@ below comes before new features. Order: CI image build, one update path, engine 
   cache or a leak is open (a second burst would tell: a plateau near 270–280 MB is cache);
   even as a leak it is ~3 MB per service against 3.6 GB free, and the kiosk restarts at every
   reboot and system update
-- [ ] After the switch: ~~the WebDriver screen tests on WPE 2.54 with MiniBrowser instead of 2.48
+- [x] After the switch: ~~the WebDriver screen tests on WPE 2.54 with MiniBrowser instead of 2.48
   through cog~~ (done 2026-11-25: headless MiniBrowser from Debian forky's 2.54.3-1, the same
   source as the device's rebuild, in its own image `e2e/wpe.Containerfile`; cog removed; the
   screen tests now run at 1920×1080; ADR 0015 amendment); keeping the rebuilt packages durably
@@ -97,8 +97,9 @@ below comes before new features. Order: CI image build, one update path, engine 
   which `just wpe-debs` (image.yml, release.yml) checks ⚠ until the maintainer publishes the
   pinned build once, before merging (the one-time step in the ADR 0027 amendment: `run_id`
   45705951325 from the pull request's branch; that artifact expires about 2027-02-23) and
-  `just wpe-debs` succeeds; still open: rebuild when sid has a new
-  version; ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
+  `just wpe-debs` succeeds; ~~still open: rebuild when sid has a new
+  version~~ (moot: WPE left the device with ADR 0032 on 2026-12-04, and the pre-release was
+  deleted the same day); ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
   dead web process (15.5 s of black or logo on the Pi)~~ (done 2026-11-29: 11 s by default, the
   smallest whole second above a screen's longest reconnect)
 - [x] Smaller findings of the audit (2026-11-20): `ImageFit` and `Deck.background` removed
@@ -208,11 +209,11 @@ process should be back in about 10 s instead of 15.5 s.
 What still stands between the code and the first service, gathered from the sections below:
 display power (CEC or PJLink) and the screen's real resolution in both churches (M1); the Tulce
 pillar zone and the last pew (M4); a full service with the pedal on the parish tablet,
-including the on-screen keyboard (M5) and the Android launcher's checklist (A1, on branch
-`spike/android-shell`); power cuts, late display and HDMI replug on the real displays (M4); the
-diagnostic boot and `just try` run once; the rebuilt WPE packages published once as the pinned
-release (S1, ⚠ one manual run of `wpewebkit.yml`); the Windows
-first run and Defender (D1); and the setup itself: two devices and a spare card, router
+including the on-screen keyboard (M5) and the Android launcher's checklist on a real Android 17
+tablet, with downloads inside the app (A1); power cuts, late display and HDMI replug on the
+churches' real displays (M4; on the pilot's TV they passed with the native screen, T1); the
+diagnostic boot and `just try` run once; the Windows first run and the Microsoft Store submission
+(D1, ADR 0033); and the setup itself: two devices and a spare card, router
 reservations, a clean start (PIN, church, OpenSong import, calibration, logo) and one `.sursum`
 round trip between both devices and the Windows program.
 
@@ -530,19 +531,21 @@ checklist in `android/README.md` has passed.
 
 ## T1 — From the technology review (2026-12-02)
 
-- [ ] Text fitting on the server (ADR 0031): `sursum_core::fit` chooses each deck's font size (and,
+- [x] Text fitting on the server (ADR 0031): `sursum_core::fit` chooses each deck's font size (and,
   below 36 px, its line breaks) from the bundled Lato's glyph metrics (harfrust, wuff); `LiveSlide`
   and `DraftPreview` carry `TextFit`; `sursum-slide` measures nothing; `upcoming` and `fit_group`
   removed, `PROTOCOL_VERSION` 3. The new end-to-end test passes with the screen on Chromium and
   WPE 2.54 and the remote on Chromium and WebKitGTK (every row within 0.005 % of the server's
-  width). ⚠ Not yet seen on the pilot Pi: WPE on its DRM platform (the tests use the headless one)
+  width). Seen on the pilot Pi on 2026-12-03 through the native screen, which draws the server's
+  sizes and rows (hardware check items 12 and 12a: Polish letters, long lines broken at the
+  minimum size, nothing cut, as in the remote's preview); WPE on DRM is gone (ADR 0032)
 - [x] A native screen replaces WPE WebKit (ADR 0032, accepted 2026-12-04):
   `sursum-screen` draws on KMS/DRM dumb buffers with a software rasteriser (tiny-skia) and the
   server's own shaping (`sursum-font`, moved out of `sursum-core`), same WebSocket, same
   crossfade/overlay rules; pixel tests in `cargo test` replace the WPE WebDriver screen suite; the
   e2e remote tests watch it offscreen. Removed: `apps/screen`, `/screen/`, `LayeredStage`,
   `wait-for-server`, the WPE packages, `wpewebkit.yml`, its pin `image/wpewebkit.sha256` and
-  `just wpe-debs` (the published release can be deleted after the hardware check),
+  `just wpe-debs` (the published release was deleted on 2026-12-04, after the hardware check),
   `e2e/wpe.Containerfile`, the screen suite's turn-taking lock (the parallel Chromium pass stays).
   aarch64 build 4.5 MB. [Hardware check](native-screen-hardware-check.md) on the pilot Pi
   (2026-12-03), all passed: screen drawing 9.9–10.2 s after the kernel started (WPE ≈ 10.5–14 s),
@@ -552,8 +555,8 @@ checklist in `android/README.md` has passed.
   239 → 269 MB) and over 8 h 44 min idle (51.2 MB before and after, 53 °C without the fan, never
   throttled), root fs 249 MB (WPE 410 MB), a broken screen rolls its update back. Fixed on the
   way: the old slide showing through as black or the logo lifted over a new item; a screen that
-  cannot start now backs off (it restarted 687 times in a 3-minute trial). After merging, the
-  published WPE packages (`wpewebkit-2.54.3-1-deb13sursum1`) can be deleted
+  cannot start now backs off (it restarted 687 times in a 3-minute trial). Merged on 2026-12-04;
+  the published WPE packages (`wpewebkit-2.54.3-1-deb13sursum1`) were deleted the same day
 
 ## Later
 
