@@ -94,10 +94,9 @@ below comes before new features. Order: CI image build, one update path, engine 
   screen tests now run at 1920×1080; ADR 0015 amendment); keeping the rebuilt packages durably
   is built (2026-12-02, ADR 0027 amendment): `wpewebkit.yml` publishes each build on main as a
   pre-release `wpewebkit-<version>`, and `image/wpewebkit.sha256` pins its tag and SHA-256 sums,
-  which `just wpe-debs` (image.yml, release.yml) checks ⚠ until the maintainer publishes the
-  pinned build once, before merging (the one-time step in the ADR 0027 amendment: `run_id`
-  45705951325 from the pull request's branch; that artifact expires about 2027-02-23) and
-  `just wpe-debs` succeeds; ~~still open: rebuild when sid has a new
+  which `just wpe-debs` (image.yml, release.yml) checked; the pinned build was published once
+  on 2026-12-02, before #54 was merged (`run_id` 45705951325, the one-time step in the ADR 0027
+  amendment); ~~still open: rebuild when sid has a new
   version~~ (moot: WPE left the device with ADR 0032 on 2026-12-04, and the pre-release was
   deleted the same day); ~~consider a shorter screen guard grace, since MiniBrowser does not restart a
   dead web process (15.5 s of black or logo on the Pi)~~ (done 2026-11-29: 11 s by default, the
@@ -210,8 +209,8 @@ What still stands between the code and the first service, gathered from the sect
 display power (CEC or PJLink) and the screen's real resolution in both churches (M1); the Tulce
 pillar zone and the last pew (M4); a full service with the pedal on the parish tablet,
 including the on-screen keyboard (M5) and the Android launcher's checklist on a real Android 17
-tablet, with downloads inside the app (A1); power cuts, late display and HDMI replug on the
-churches' real displays (M4; on the pilot's TV they passed with the native screen, T1); the
+tablet, with downloads inside the app (A1); power cuts (M4); late display and HDMI replug on the
+churches' real displays (M4; both passed on the pilot's TV with the native screen, T1); the
 diagnostic boot and `just try` run once; the Windows first run and the Microsoft Store submission
 (D1, ADR 0033); and the setup itself: two devices and a spare card, router
 reservations, a clean start (PIN, church, OpenSong import, calibration, logo) and one `.sursum`
