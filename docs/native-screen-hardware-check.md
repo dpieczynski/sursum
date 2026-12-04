@@ -1,7 +1,8 @@
 # Hardware check: the native screen on the pilot Pi 5 (ADR 0032)
 
-ADR 0032 stays *Proposed*, and its branch unmerged, until every item below has passed on the pilot
-Pi 5 with its usual TV (or the projector) on HDMI0. Nothing of it could be tried without the
+Every item below passed on the pilot Pi 5 on 2026-12-03 and 2026-12-04 (results in ADR 0032,
+which was accepted then). Run it again on new hardware, or after a change to the screen, its
+unit or the kernel command line, with the TV (or the projector) on HDMI0. Nothing of it could be tried without the
 hardware. Write the results into the roadmap's T1 line and into ADR 0032 when accepting it, as was
 done for WPE (ADR 0027).
 
@@ -40,5 +41,4 @@ done for WPE (ADR 0027).
 | 16a | **No display, no presence** | `sudo systemctl stop sursum-kiosk`; take the card with a second screen that cannot reach the server (else it would count as the screen), with the unit's groups (`sudo -u` lacks `video` and `render` and cannot open the card): `sudo systemd-run --unit=screen-holder -p User=sursum-kiosk -p SupplementaryGroups="video render" /usr/lib/sursum/sursum-screen --server 127.0.0.1:1`; then `sudo systemctl start sursum-kiosk`; after a minute or two `sudo systemctl stop screen-holder` | while the card is taken: `journalctl -u sursum-kiosk` warns once that there is no display, the remote shows the screen missing, `/healthz/trial` answers 503, the guard restarts the unit (and it warns again); the TV stays black (the holder draws black without a server); after stopping the holder the kiosk draws and connects within about a second |
 | 16 | **Rollback still works** | Install a system update whose screen cannot start (e.g. an image built with a broken `ExecStart`) | the trial fails and the old system comes back |
 
-When all pass: set ADR 0032 to Accepted with the measured numbers, mark ADR 0027 as superseded by
-it, tick the roadmap line, and merge.
+When all pass, record the measured numbers next to the earlier ones in ADR 0032.

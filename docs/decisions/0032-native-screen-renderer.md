@@ -1,10 +1,10 @@
 # 0032 — A native screen renderer on KMS/DRM replaces WPE WebKit
 
-Status: **Proposed** (2026-12-02). Becomes Accepted, and then supersedes ADR 0027 (and the screen
-half of ADR 0015), only once the hardware check in
-[docs/native-screen-hardware-check.md](../native-screen-hardware-check.md) has passed on the pilot
-Pi 5. Checked on the pilot Pi on 2026-12-03, all passed but the 8-hour idle memory reading, which
-is still to come (see "Hardware check"); until it is in, the branch is not merged.
+Status: Accepted (2026-12-04; proposed 2026-12-02). Supersedes ADR 0027 and the screen half of
+ADR 0015 (its WebKit API contract stays for the remote, ADR 0021). Accepted after every item of
+the hardware check in [docs/native-screen-hardware-check.md](../native-screen-hardware-check.md)
+passed on the pilot Pi 5 (2026-12-03 and, for the 8-hour idle memory reading, 2026-12-04; see
+"Hardware check").
 
 ## Context
 The screen draws very little: black; centred white Lato Bold lines whose size and rows the server
@@ -113,10 +113,10 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
 - The device no longer carries a browser engine: no self-built packages, no pinned release of
   them, no forky image, no WebKit security fixes to chase; the screen is one 4.5 MB binary
   (aarch64 release) built with the server by `just cross-pi`.
-- The published WPE packages (the GitHub pre-release `wpewebkit-2.54.3-1-deb13sursum1`) stay until
-  this ADR is accepted: until then `main` and its images still install them. Once the hardware
-  check has passed and this is merged, the release can be deleted; the sources of what earlier
-  releases shipped remain Debian's (`docs/sources.md`).
+- The published WPE packages (the GitHub pre-release `wpewebkit-2.54.3-1-deb13sursum1`) are
+  installed by `main` until this change is merged; after that nothing uses them and the release
+  can be deleted. The sources of what earlier releases shipped remain Debian's
+  (`docs/sources.md`).
 - A crash is back in well under a second (0.37 s measured) with black in between and the slide
   fading in from black, instead of 11–15 s of black or logo. systemd backs off a screen that keeps
   failing (0.2 s, 0.45 s, 1 s, 2.2 s, then every 5 s; `RestartSteps=4`, `RestartMaxDelaySec=5s`,
@@ -145,7 +145,7 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   gone (78 → 125 MB PSS). Decoding or scaling pictures to the screen's size (on upload on the
   server, or when decoding) would help both; not done here.
 
-## Hardware check (pilot Pi 5, 2026-12-03)
+## Hardware check (pilot Pi 5, 2026-12-03 and 2026-12-04)
 System v0.3.0-103-g3964ca7 installed as a system update over v0.3.0 with WPE (the trial committed
 30 s after start), later v0.3.0-104-gb65a51e with the cover fix. Full notes: the checklist.
 
@@ -156,7 +156,7 @@ System v0.3.0-103-g3964ca7 installed as a system update over v0.3.0 with WPE (th
 | Crossfades, black, logo | smooth | smooth, no tearing, no bright flash, no dimming; render thread 7.2 % of a core on average, 25.5 % at most over 60 s of changes |
 | A killed screen | 15.5 s of black or logo until the guard acted | 0.37 s (SIGKILL), 0.38 s (SIGSEGV), then the slide fades in from black |
 | A hung screen (SIGSTOP) | — | the guard restarted it after 38.9 s (the server's 30 s idle timeout, then 11 s); drawing 0.17 s later |
-| Memory (PSS) | 239 MB; 228 → 269 MB over 2,000 changes | 78 MB after boot; 125 MB after a 12 Mpx photo; flat over 2,000 changes; 8 idle hours: **[to be measured, 2026-12-04; baseline 51.2 MB with the logo only]** |
+| Memory (PSS) | 239 MB; 228 → 269 MB over 2,000 changes | 78 MB after boot; 125 MB after a 12 Mpx photo; flat over 2,000 changes; 8 h 44 min idle (logo only): 51.2 MB before and after (51,187 → 51,185 kB, same process, no restarts) |
 | System | root fs 410 MB, `system.erofs` 429 MB | root fs 249 MB, `system.erofs` 261 MB, `.sursum-system` 287 MB |
 
 Also passed: a late TV (`/healthz/trial` 200 while it was off; one mode set when the LG, which
@@ -167,4 +167,6 @@ at the smallest size, ℟ and ℣ drawn as boxes and logged once, a screen witho
 counting as connected, and a system update whose screen cannot start rolling back after 3 minutes.
 Found and fixed during the check: an item tapped under the logo or black let the old slide show
 through as the cover lifted (now content under a full cover changes at once). Decided by the
-maintainer: a restarted screen fades its slide in from black (kept).
+maintainer: a restarted screen fades its slide in from black (kept). Over the 8-hour idle reading
+the Pi stayed at 53 °C without its fan (55 °C at most), never throttled (`throttled=0x0`), with no
+warnings in the screen's log.

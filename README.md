@@ -26,8 +26,7 @@ Everything is written in Rust. A single binary (`sursum-server`: axum, tokio, SQ
 state and logic. It serves the **remote** (tablet or PC browser), a web app written with Leptos
 (client-side rendering, compiled to WebAssembly with Trunk) and embedded in the binary. The
 **screen** on the Pi is a second small program, `sursum-screen`, that draws the server's
-snapshots straight onto the display through KMS/DRM (ADR 0032, still to be checked on the Pi;
-`main` has a WPE WebKit kiosk). They share the protocol types (`sursum-protocol`) and the font
+snapshots straight onto the display through KMS/DRM (ADR 0032). They share the protocol types (`sursum-protocol`) and the font
 code (`sursum-font`), and the remote's preview draws the same stage as the screen. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Development

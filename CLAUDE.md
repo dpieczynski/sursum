@@ -3,8 +3,7 @@
 Offline church lyrics display. A Raspberry Pi 5 next to the projector runs one Rust binary
 (`sursum-server`) that holds all state and serves the embedded **remote**, a Leptos (CSR,
 WebAssembly) app (Android tablet, Linux/Windows PC); beside it the **screen** (`sursum-screen`,
-read-only) draws the server's snapshots straight onto KMS/DRM (ADR 0032, *Proposed*: until the
-pilot Pi's hardware check passes, `main` still has the WPE WebKit screen of ADR 0027). The same server also runs at home inside the desktop program `sursum`
+read-only) draws the server's snapshots straight onto KMS/DRM (ADR 0032). The same server also runs at home inside the desktop program `sursum`
 (Windows, Linux; ADR 0020) for preparing songs. Out of scope: iPad, macOS, a Windows PC driving
 the projector (ADR 0023). Everything is Rust; there is no Node/npm. Two churches of one parish are the
 first users (Tulce, Gowarzewo). License: GPL-3.0-or-later.

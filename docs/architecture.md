@@ -16,7 +16,7 @@
                                         └─────────▲─────────────────────────────────┘
                                                   │ ws://localhost (read-only)
                                         sursum-screen on KMS/DRM → HDMI-A-1 (1080p60)
-                                        (ADR 0032, Proposed; main: WPE WebKit, ADR 0027)
+                                        (ADR 0032)
 ```
 
 **All logic lives on the server**: parsing, slide splitting, order, navigation, program and
@@ -118,15 +118,15 @@ on screen, slides, controls) never moves; narrow screens show a live strip in th
 Everything shown is derived from `RemoteState` (`live/info.rs` only puts it into words); shared
 parts (sheet, toast, banner, hold button, PIN field) are in `ui/`.
 
-## The screen (ADR 0032, Proposed)
+## The screen (ADR 0032)
 
 The screen is `sursum-screen`, a native program in the kiosk unit, run by its own user with a
 localhost-only network (`deploy/kiosk/`). It draws in software into two KMS/DRM dumb buffers and
 page-flips them, with no compositor, no browser and no GPU; the display mode is the kernel's
 forced 1080p60. It is black from its first moment, waits for the server by itself and keeps the
-last frame while the server is away; systemd restarts it within a fraction of a second. Until the
-hardware check passes on the pilot Pi (`docs/native-screen-hardware-check.md`) `main` keeps WPE
-WebKit's MiniBrowser on DRM (ADR 0027), which replaced Chromium under cage.
+last frame while the server is away; systemd restarts it within a fraction of a second. It
+replaced WPE WebKit's MiniBrowser on DRM (ADR 0027, itself the successor of Chromium under cage)
+after the hardware check on the pilot Pi (`docs/native-screen-hardware-check.md`).
 
 ## Exclusion zones (ADR 0008)
 

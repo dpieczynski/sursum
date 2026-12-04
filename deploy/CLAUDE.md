@@ -31,7 +31,7 @@ way to run the screen (ADR 0023).
   PJLink passwords live only in `/var/lib/sursum/config.toml`.
 - After an OS reboot the screen starts with the logo and the set position restored; after a
   process restart the screen is fully restored (ADR 0003).
-- The screen is `sursum-screen` (ADR 0032, Proposed) in the kiosk unit
+- The screen is `sursum-screen` (ADR 0032) in the kiosk unit
   (`deploy/kiosk/sursum-kiosk.service`, user `sursum-kiosk`, groups `video render`): part of the
   read-only system like the server, drawing on KMS/DRM with no compositor and no browser. It shows
   black at once and connects to the server by itself, so the unit needs no wait for the server.

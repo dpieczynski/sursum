@@ -536,7 +536,7 @@ checklist in `android/README.md` has passed.
   removed, `PROTOCOL_VERSION` 3. The new end-to-end test passes with the screen on Chromium and
   WPE 2.54 and the remote on Chromium and WebKitGTK (every row within 0.005 % of the server's
   width). ⚠ Not yet seen on the pilot Pi: WPE on its DRM platform (the tests use the headless one)
-- [ ] A native screen replaces WPE WebKit (ADR 0032, Proposed; stacked on the line above):
+- [x] A native screen replaces WPE WebKit (ADR 0032, accepted 2026-12-04):
   `sursum-screen` draws on KMS/DRM dumb buffers with a software rasteriser (tiny-skia) and the
   server's own shaping (`sursum-font`, moved out of `sursum-core`), same WebSocket, same
   crossfade/overlay rules; pixel tests in `cargo test` replace the WPE WebDriver screen suite; the
@@ -549,16 +549,17 @@ checklist in `android/README.md` has passed.
   the kernel's 1080p60 kept, smooth crossfades at 7 % of a core, a killed screen back after
   0.37 s (WPE 15.5 s), a hung one restarted by the guard after 39 s, a late TV, HDMI replug and
   CEC fine, PSS 78 MB after boot and 125 MB after a 12 Mpx photo, flat over 2,000 changes (WPE
-  239 → 269 MB), root fs 249 MB (WPE 410 MB), a broken screen rolls its update back. Fixed on the
+  239 → 269 MB) and over 8 h 44 min idle (51.2 MB before and after, 53 °C without the fan, never
+  throttled), root fs 249 MB (WPE 410 MB), a broken screen rolls its update back. Fixed on the
   way: the old slide showing through as black or the logo lifted over a new item; a screen that
-  cannot start now backs off (it restarted 687 times in a 3-minute trial). ⚠ Still to come: the
-  8-hour idle memory reading (2026-12-04); then ADR 0032 is accepted and this is merged
+  cannot start now backs off (it restarted 687 times in a 3-minute trial). After merging, the
+  published WPE packages (`wpewebkit-2.54.3-1-deb13sursum1`) can be deleted
 
 ## Later
 
 - Decide whether the screen and every preview should draw with one consistent rendering engine
-  (ADR 0031): today the screen is WPE WebKit and the remotes Blink or WebKitGTK, and a native screen
-  renderer (item B of the technology review) would widen that gap. Options: one engine everywhere,
+  (ADR 0031): today the screen draws natively with tiny-skia (ADR 0032) and the remotes with Blink
+  or WebKitGTK, which widened that gap (sizes and rows are the server's; anti-aliasing differs). Options: one engine everywhere,
   or previews rendered by the server.
 
 M6 optional HTTPS (device CA) + PWA + wake lock · an x86_64 mini-PC image (`mkosi` +
