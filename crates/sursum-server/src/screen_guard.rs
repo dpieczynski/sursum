@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Watching the screen's connection (plan §11.3). The kiosk browser keeps one WebSocket open; if
-//! it is gone for longer than a grace period (a crashed web process, a stopped kiosk),
-//! the server runs a configured command — on the device, restarting the kiosk unit. Remotes are
-//! told whether a screen is connected, so the operator knows the slide is really up there.
+//! Watching the screen's connection (plan §11.3). The screen (`sursum-screen`, ADR 0032, in the
+//! kiosk unit) keeps one WebSocket open; if it is gone for longer than a grace period (a screen
+//! that hangs without exiting, a stopped kiosk unit), the server runs a configured command — on
+//! the device, restarting the kiosk unit. A screen that crashes is restarted by systemd at once.
+//! Remotes are told whether a screen is connected, so the operator knows the slide is really up
+//! there.
 //!
-//! Only a screen on this machine counts (a loopback connection: the kiosk). A `/screen/` page
-//! opened on some laptop must not hide a crashed kiosk.
+//! Only a screen on this machine counts (a loopback connection: the kiosk). A screen started on
+//! some laptop against this server must not hide a hung kiosk.
 
 use std::time::Duration;
 
@@ -26,15 +28,15 @@ pub struct ScreenGuardConfig {
 
 /// The default grace, in seconds: the smallest whole number above the longest reconnect of a
 /// screen that is fine ([`LONGEST_RECONNECT`] plus the server's Hello timeout, 10.25 s), so a
-/// kiosk that reconnects by itself is never restarted. Kept that low because MiniBrowser does
-/// not restart a dead web process (ADR 0027): until the guard acts, the screen shows black or
-/// the logo (15.5 s on the Pi with the earlier 15 s).
+/// kiosk that reconnects by itself is never restarted. Chosen when the screen was a browser
+/// whose dead web process only the guard noticed (ADR 0027); with the native screen (ADR 0032)
+/// a crash is systemd's, and the guard is left with a screen that hangs.
 pub const DEFAULT_GRACE_S: u64 = 11;
 
-/// The longest a screen waits before it tries to connect again: `sursum-client`'s largest
-/// backoff (5 s) plus its jitter (up to 250 ms). The client lives in a WebAssembly crate the
-/// server cannot depend on, so this mirrors it; change both together. (On the kiosk, with the
-/// server up, the first try normally succeeds after 0.25–0.5 s; this bounds the worst case.)
+/// The longest a screen waits before it tries to connect again: `sursum-screen`'s largest
+/// backoff (5 s) plus its jitter (up to 250 ms, `connection.rs`). The server does not depend on
+/// the screen's crate, so this mirrors it; change both together. (On the kiosk, with the server
+/// up, the first try normally succeeds after 0.25–0.5 s; this bounds the worst case.)
 const LONGEST_RECONNECT: Duration = Duration::from_millis(5_250);
 
 // A shorter default would restart a kiosk that is merely reconnecting.
@@ -47,7 +49,7 @@ fn default_grace_s() -> u64 {
     DEFAULT_GRACE_S
 }
 
-/// After the server starts, the kiosk gets this long to connect for the first time (the browser
+/// After the server starts, the kiosk gets this long to connect for the first time (the screen
 /// may start well after the server).
 const STARTUP_GRACE: Duration = Duration::from_secs(60);
 

@@ -120,7 +120,7 @@ mod tests {
 
     /// The editor's preview as the server makes it for a screen with the default margins.
     fn preview(draft: &SongDraft) -> DraftPreview {
-        let typeface = crate::typeface::load().expect("the bundled font");
+        let typeface = sursum_font::bundled().expect("the bundled font");
         let layout =
             ScreenLayout { content: sursum_protocol::Rect::new(48, 48, 1824, 984), masks: Vec::new() };
         super::preview(draft, &layout, &typeface)

@@ -79,11 +79,6 @@ jobs:
           tool: just@1.59.0,trunk@0.22.1,wasm-bindgen-cli@0.2.130,cargo-zigbuild@0.24.1
       - name: Podman
         run: command -v podman || (sudo apt-get update && sudo apt-get install -y --no-install-recommends podman)
-      # Exactly the packages whose SHA-256 sums image/wpewebkit.sha256 holds: this job signs them.
-      - name: The rebuilt WPE WebKit packages (ADR 0027)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: just wpe-debs
       - name: Build and sign the image and the system update
         env:
           SURSUM_BUNDLE_KEY: ${{ vars.SURSUM_BUNDLE_KEY }}

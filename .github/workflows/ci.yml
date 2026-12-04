@@ -47,7 +47,7 @@ jobs:
           just desktop && dbus-run-session -- xvfb-run -a scripts/desktop-smoke.sh target/release/sursum
 
   e2e:
-    name: End-to-end (Chromium and WPE WebKit)
+    name: End-to-end (the native screen, the remote on Chromium and WebKitGTK)
     runs-on: ubuntu-24.04
     needs: check
     steps:
@@ -85,8 +85,10 @@ jobs:
       - run: just cross-pi
       - uses: actions/upload-artifact@v7
         with:
-          name: sursum-server-${{ github.sha }}
-          path: target/aarch64-unknown-linux-gnu/release/sursum-server
+          name: sursum-${{ github.sha }}-aarch64
+          path: |
+            target/aarch64-unknown-linux-gnu/release/sursum-server
+            target/aarch64-unknown-linux-gnu/release/sursum-screen
 
   # The desktop program for Windows (ADR 0020): MSVC links the WebView2 loader statically, so
   # people get one file. Built here, not cross-compiled, because only MSVC does that. Then the

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Brotli and gzip copies of the embedded web apps, made once at build time (`build.rs`), and the
+//! Brotli and gzip copies of the embedded web app (the remote), made once at build time (`build.rs`), and the
 //! choice between them by a request's `Accept-Encoding`. A cheap tablet loads the remote on every
 //! cold start; the copies cut the transfer several times, and the server never spends CPU on
 //! compressing.
 //!
-//! Gzip is the one that matters: over plain HTTP, WebKit (the screen, the Linux program) and
+//! Gzip is the one that matters: over plain HTTP, WebKit (the Linux program) and
 //! Chromium on a LAN address (the Android WebView) do not ask for brotli; Chromium does on
 //! loopback (WebView2 in the Windows program). Checked 2026-12-02 with the e2e browsers.
 //!
@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use rust_embed::Embed;
 
-/// The copies of the screen's and the remote's files: `<sha256 hex>.br` and `<sha256 hex>.gz`.
+/// The copies of the remote's files: `<sha256 hex>.br` and `<sha256 hex>.gz`.
 #[derive(Embed)]
 #[folder = "$OUT_DIR/precompressed"]
 pub struct AppCopies;

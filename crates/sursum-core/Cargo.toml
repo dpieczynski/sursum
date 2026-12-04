@@ -16,10 +16,9 @@ thiserror.workspace = true
 sha2.workspace = true
 md-5.workspace = true
 unicode-normalization.workspace = true
-harfrust.workspace = true
+sursum-font.workspace = true
 
 [dev-dependencies]
-wuff.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
 

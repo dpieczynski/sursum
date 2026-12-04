@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! HTTP routes: the embedded web apps, the WebSocket endpoints and a health check, behind a
+//! HTTP routes: the embedded remote, the WebSocket endpoints and a health check, behind a
 //! guard that only lets local-network clients in.
 
 use std::net::{IpAddr, SocketAddr};
@@ -26,21 +26,11 @@ use crate::config::Config;
 use crate::precompressed;
 use crate::ws;
 
-/// The screen app as built by Trunk (`apps/screen/dist`).
-#[derive(Embed)]
-#[folder = "../../apps/screen/dist"]
-#[allow_missing = true]
-struct ScreenAssets;
-
 /// The remote app as built by Trunk (`apps/remote/dist`).
 #[derive(Embed)]
 #[folder = "../../apps/remote/dist"]
 #[allow_missing = true]
 struct RemoteAssets;
-
-/// Shown on `/screen/` if the screen app was not built: black, never an error message.
-const SCREEN_FALLBACK: &str = "<!doctype html><html style=\"background:#000\"><head><meta charset=\"utf-8\">\
-<style>html,body{margin:0;background:#000;cursor:none}</style></head><body></body></html>";
 
 /// Both ends of a request's TCP connection: who asked, and which of this device's addresses
 /// they reached (the pairing proof is bound to it; ADR 0028).
@@ -68,7 +58,6 @@ struct App {
     power: crate::display_power::PowerHandle,
     presence: crate::screen_guard::ScreenPresence,
     allow_public_clients: bool,
-    wasm_delay_ms: u64,
     protocol_version: u16,
     maintenance: Maintenance,
     installation: sursum_protocol::Installation,
@@ -76,8 +65,8 @@ struct App {
 }
 
 /// `GET /healthz/trial`: whether a system on trial works (ADR 0019): the state actor answers
-/// and the kiosk's screen page is connected, so a release whose server hangs or whose screen app
-/// does not load is rolled back instead of committed. 503 otherwise.
+/// and the screen (`sursum-screen` on this machine, ADR 0032) is connected, so a release whose
+/// server hangs or whose screen does not start is rolled back instead of committed. 503 otherwise.
 async fn trial_health(State(app): State<App>) -> Response {
     // A stuck actor (its channel still open) must fail the check, not hang it.
     let actor =
@@ -125,7 +114,6 @@ pub fn router(
         allowed_origins: Arc::new(config.allowed_origins.clone()),
         allowed_hosts: Arc::new(config.allowed_hosts.clone()),
         allow_public_clients: config.allow_public_clients,
-        wasm_delay_ms: config.wasm_delay_ms,
         protocol_version: config.protocol_version,
         maintenance,
         installation: config.installation,
@@ -192,9 +180,6 @@ pub fn router(
         .route("/api/setup", axum::routing::post(setup))
         .route("/ws/screen", get(screen_socket))
         .route("/assets/{id}", get(asset))
-        .route("/screen", get(|| async { Redirect::permanent("/screen/") }))
-        .route("/screen/", get(screen_index))
-        .route("/screen/{*path}", get(screen_asset))
         .route("/remote", get(|| async { Redirect::permanent("/remote/") }))
         .route("/remote/", get(remote_index))
         .route("/remote/{*path}", get(remote_asset))
@@ -937,36 +922,19 @@ fn socket(
         .on_upgrade(move |socket| ws::session(socket, app.state, role, guard))
 }
 
-async fn screen_index(State(app): State<App>, request: HeaderMap) -> Response {
-    serve::<ScreenAssets>(&app, "index.html", &request)
-        .await
-        .unwrap_or_else(|| html_response(SCREEN_FALLBACK))
-}
-
-async fn screen_asset(State(app): State<App>, Path(path): Path<String>, request: HeaderMap) -> Response {
-    serve::<ScreenAssets>(&app, &path, &request)
-        .await
-        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
-}
-
-async fn remote_index(State(app): State<App>, request: HeaderMap) -> Response {
-    serve::<RemoteAssets>(&app, "index.html", &request).await.unwrap_or_else(|| {
+async fn remote_index(request: HeaderMap) -> Response {
+    serve::<RemoteAssets>("index.html", &request).unwrap_or_else(|| {
         (StatusCode::SERVICE_UNAVAILABLE, "The remote app is not built. Run `just build`.").into_response()
     })
 }
 
-async fn remote_asset(State(app): State<App>, Path(path): Path<String>, request: HeaderMap) -> Response {
-    serve::<RemoteAssets>(&app, &path, &request)
-        .await
-        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+async fn remote_asset(Path(path): Path<String>, request: HeaderMap) -> Response {
+    serve::<RemoteAssets>(&path, &request).unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
-/// Serves an embedded file of one of the apps, compressed when the request accepts it.
-async fn serve<A: Embed>(app: &App, path: &str, request: &HeaderMap) -> Option<Response> {
+/// Serves an embedded file of the remote, compressed when the request accepts it.
+fn serve<A: Embed>(path: &str, request: &HeaderMap) -> Option<Response> {
     let file = A::get(path)?;
-    if cfg!(feature = "e2e-hooks") && app.wasm_delay_ms > 0 && path.ends_with(".wasm") {
-        tokio::time::sleep(std::time::Duration::from_millis(app.wasm_delay_ms)).await;
-    }
     embedded_response::<precompressed::AppCopies>(path, file, request)
 }
 
@@ -1004,10 +972,6 @@ fn embedded_response<C: Embed>(path: &str, file: EmbeddedFile, request: &HeaderM
         headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
     Some(response)
-}
-
-fn html_response(body: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
 /// The header the remote sends with file uploads. Pages on other sites cannot add a custom header
@@ -1089,7 +1053,7 @@ mod tests {
     #[folder = "tests/web"]
     struct TestWeb;
 
-    /// ... and their copies, made by `build.rs` like the apps' ones.
+    /// ... and their copies, made by `build.rs` like the remote's.
     #[derive(Embed)]
     #[folder = "$OUT_DIR/precompressed-test"]
     struct TestCopies;

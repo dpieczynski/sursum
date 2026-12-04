@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Browsers and WebDriver servers for the end-to-end tests: Chromium (ADR 0014) and WebKitGTK for the
-# remote on WebKit (ADR 0021). The screen's engine, WPE WebKit, is in wpe.Containerfile.
+# remote on WebKit (ADR 0021). The screen is native (ADR 0032) and runs offscreen in the tests.
 # Run with host networking so the browsers can reach a sursum server on 127.0.0.1:
 #   podman run --rm --network host localhost/sursum-browsers chromedriver --port=9515
 FROM docker.io/library/debian:trixie-slim

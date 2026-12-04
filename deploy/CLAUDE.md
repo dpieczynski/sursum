@@ -20,30 +20,27 @@ way to run the screen (ADR 0023).
 - **Developers** try a server build with `just try <host>`: the binary in `/run` and a runtime
   drop-in, gone at the next reboot. Never leave one running before a service.
 - **Silent boot**: from power-on the HDMI output may show only black, logo or content (black
-  until the page draws; there is no splash image). Any change to `cmdline.txt`, `config.txt` or
+  until the screen draws; there is no splash image). Any change to `cmdline.txt`, `config.txt` or
   the kiosk unit must be verified on a real Pi (ideally with an HDMI capture) before merging.
 - HDMI mode is forced (`video=HDMI-A-1:1920x1080@60D`, decided 2026-11-17, ADR 0013 amendment)
-  and the browser keeps the kernel's mode (WPE's DRM platform has no mode option). Do not rely on
-  hotplug or EDID. Another mode for an installation means another kernel command line.
+  and the screen keeps the kernel's mode (it reads the CRTC's current mode; ADR 0032). Do not rely
+  on hotplug or EDID. Another mode for an installation means another kernel command line.
 - The display is connected directly to the Pi's **HDMI0** port (`/dev/cec0` for HDMI-CEC power
   control, ADR 0012). The server unit reaches `/dev/cec0` (`root:video`) through
   `SupplementaryGroups=video`; the image turns CEC on in `/etc/sursum/config.toml`;
   PJLink passwords live only in `/var/lib/sursum/config.toml`.
 - After an OS reboot the screen starts with the logo and the set position restored; after a
   process restart the screen is fully restored (ADR 0003).
-- The kiosk's default command line lives in its unit (`deploy/kiosk/sursum-kiosk.service`);
-  `KIOSK_APP=` in `/var/lib/sursum/kiosk.env` overrides it per device without a new image. The
-  engine is WPE WebKit's MiniBrowser on the DRM platform, no compositor (ADR 0027), from our trixie
-  rebuild of Debian's 2.54 source package (`.github/workflows/wpewebkit.yml`; `just wpe-debs`
-  fetches the release pinned in `image/wpewebkit.sha256` for `just image`). Debian's package does not declare everything it needs at run time,
-  so the layer names `libwpebackend-fdo-1.0-1`, `bubblewrap`, `xdg-dbus-proxy` and `libgles2` and
-  checks them at build time. The kiosk unit may reach localhost only (`IPAddressAllow=localhost`,
-  `IPAddressDeny=any`) and starts the browser only once `/healthz` answers
-  (`ExecStart=/usr/lib/sursum/wait-for-server /usr/bin/env $KIOSK_APP`; the script waits, then
-  becomes the browser), then opens `/screen/` directly: a browser sent to a server that is down
-  shows its error page, and WebKit does not let a local page ask the server first. A `KIOSK_APP`
-  override keeps that wait. Never wait in `ExecStartPre`: the unit would stay "activating" while
-  the server is down and hold up every unit ordered after it. The system update's trial is
-  ordered after the server only, never after the kiosk, so its rollback always runs.
+- The screen is `sursum-screen` (ADR 0032) in the kiosk unit
+  (`deploy/kiosk/sursum-kiosk.service`, user `sursum-kiosk`, groups `video render`): part of the
+  read-only system like the server, drawing on KMS/DRM with no compositor and no browser. It shows
+  black at once and connects to the server by itself, so the unit needs no wait for the server.
+  `Restart=always` with no start limit, `RestartSec=200ms` backing off to 5 s (`RestartSteps=4`,
+  `RestartMaxDelaySec=5s`, systemd ≥ 254): a crash is black for a moment, a screen that cannot
+  start retries every 5 s instead of five times a second, and the unit never gives up. `/var/lib/sursum/kiosk.env` may set environment variables (e.g.
+  `RUST_LOG=debug`). The unit may reach localhost only (`IPAddressAllow=localhost`,
+  `IPAddressDeny=any`). Never wait for anything in `ExecStartPre`: the unit would stay
+  "activating" and hold up every unit ordered after it. The system update's trial is ordered after
+  the server only, never after the kiosk, so its rollback always runs.
 - Pin the rpi-image-gen version. Never commit secrets (PINs, signing keys, certificates); the
   update signing key lives outside the repo (CI secret `SURSUM_BUNDLE_SIGNING_KEY`).

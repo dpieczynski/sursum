@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! WebSocket client shared by the screen and the remote.
+//! The remote's WebSocket client (the screen is native and has its own, `sursum-screen`'s
+//! `connection.rs`, with the same timing).
 //!
 //! It connects to `/ws/<role>` on the page's own host, introduces itself with `Hello`, passes
 //! every server message to a callback and keeps the connection alive:
@@ -8,7 +9,7 @@
 //!   link does not always close the socket, and a closing handshake over it can take minutes);
 //! - gives up on a connection attempt that has not opened within 10 s and tries again.
 //!
-//! While disconnected the apps simply keep showing their last state.
+//! While disconnected the remote simply keeps showing its last state.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -29,8 +30,8 @@ const PING_INTERVAL_MS: u32 = 5_000;
 const SILENCE_LIMIT_MS: f64 = 15_000.0;
 const CONNECT_LIMIT_MS: f64 = 10_000.0;
 const BACKOFF_START_MS: u32 = 250;
-/// With the jitter below, this bounds a screen's reconnect; the server's screen guard grace
-/// (`LONGEST_RECONNECT` in `sursum-server/src/screen_guard.rs`) is sized from it.
+/// The screen's connection keeps the same backoff, which the server's screen guard grace
+/// (`LONGEST_RECONNECT` in `sursum-server/src/screen_guard.rs`) is sized from.
 const BACKOFF_MAX_MS: u32 = 5_000;
 
 /// Connection state, for a status indicator in the remote.
@@ -109,7 +110,7 @@ pub enum ServerChange {
     /// never sends a snapshot, so a page waiting for one would wait forever. Reload now.
     Protocol,
     /// The same protocol from another build: snapshots keep coming, so the page may wait for a
-    /// moment nobody notices (the screen waits for black, the logo or no live slide).
+    /// moment that suits it.
     Build,
 }
 

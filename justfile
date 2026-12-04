@@ -10,14 +10,13 @@ e2e_threads := env("SURSUM_E2E_THREADS", "3")
 default:
     @just --list
 
-# Build both web apps (WebAssembly) with Trunk.
+# Build the remote (WebAssembly) with Trunk.
 build-web:
-    cd apps/screen && trunk build --release
     cd apps/remote && trunk build --release
 
-# Build the release server with both apps embedded.
+# Build the release server with the remote embedded, and the screen (ADR 0032).
 build: build-web
-    cargo build --release -p sursum-server
+    cargo build --release -p sursum-server -p sursum-screen
 
 # Build the desktop program `sursum` (ADR 0020) for this computer (Linux needs the GTK 4 and
 # WebKitGTK 6.0 development packages; Windows builds it with MSVC, see the CI).
@@ -25,7 +24,7 @@ desktop: build-web
     cargo build --release -p sursum-desktop
 
 # The desktop program for Windows as one file (ADR 0020): MSVC links the WebView2 loader in, so
-# it is built on Windows (CI and releases). The web apps and the program share the build id above.
+# it is built on Windows (CI and releases). The remote and the program share the build id above.
 desktop-windows: build-web
     cargo build --release -p sursum-desktop --target x86_64-pc-windows-msvc
 
@@ -58,16 +57,18 @@ desktop-install: desktop
 desktop-smoke: desktop
     scripts/desktop-smoke.sh target/release/sursum
 
-# Run the server and both apps with auto-reload (server :8080, remote :8081, screen :8082).
+# Run the server, the remote with auto-reload (server :8080, remote :8081) and the screen
+# offscreen: it writes what it shows to target/screen/frame.png (a laptop's display belongs to
+# its desktop; the screen draws on KMS/DRM only on the device, ADR 0032).
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
     trap 'kill 0' EXIT
-    cargo run -p sursum-server -- --data-dir sursum-data --listen 127.0.0.1:8080 --open-without-pin \
-        --allow-origin http://127.0.0.1:8081 --allow-origin http://localhost:8081 \
-        --allow-origin http://127.0.0.1:8082 --allow-origin http://localhost:8082 &
+    cargo build -p sursum-server -p sursum-screen
+    target/debug/sursum-server --data-dir sursum-data --listen 127.0.0.1:8080 --open-without-pin \
+        --allow-origin http://127.0.0.1:8081 --allow-origin http://localhost:8081 &
+    target/debug/sursum-screen --server 127.0.0.1:8080 --offscreen target/screen &
     (cd apps/remote && trunk serve) &
-    (cd apps/screen && trunk serve) &
     wait
 
 # Unit and integration tests (native).
@@ -75,24 +76,22 @@ test:
     cargo test --workspace
     cargo test -p sursum-slide -p sursum-client -p sursum-remote
 
-# Build the images with browsers and WebDriver servers for the end-to-end tests: Chromium and
-# WebKitGTK on trixie, WPE WebKit 2.54 with MiniBrowser on forky (the device's engine, ADR 0027).
+# Build the image with browsers and WebDriver servers for the end-to-end tests: Chromium and
+# WebKitGTK on trixie (the remote's engines; the screen is native, ADR 0032).
 browsers-image:
     podman build -t localhost/sursum-browsers -f e2e/browsers.Containerfile e2e
-    podman build -t localhost/sursum-wpe -f e2e/wpe.Containerfile e2e
 
-# Start chromedriver (:9515), WPEWebDriver (:9516) and WebKitGTK's WebDriver (:9517) in the
-# background, on localhost only.
+# Start chromedriver (:9515) and WebKitGTK's WebDriver (:9517) in the background, on localhost
+# only.
 # `--init` reaps finished browser processes; without it they pile up as zombies until new
 # sessions fail ("Timed out receiving message from renderer").
 browsers:
     podman run -d --rm --init --replace --name sursum-chromedriver --network host localhost/sursum-browsers chromedriver --port=9515
-    podman run -d --rm --init --replace --name sursum-wpedriver --network host localhost/sursum-wpe WPEWebDriver --port=9516
     podman run -d --rm --init --replace --name sursum-webkitgtkdriver --network host localhost/sursum-browsers webkitgtk-webdriver 9517
 
 # Stop the WebDriver containers.
 browsers-stop:
-    -podman stop sursum-chromedriver sursum-wpedriver sursum-webkitgtkdriver
+    -podman stop sursum-chromedriver sursum-webkitgtkdriver
 
 # Browser tests of the shared drawing crate: late work after unmounting (needs `just browsers`).
 # Font sizes come from the server (ADR 0031); `just e2e` checks them in every engine.
@@ -100,38 +99,36 @@ test-wasm:
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner CHROMEDRIVER_REMOTE=http://127.0.0.1:9515 \
         cargo test -p sursum-slide --target wasm32-unknown-unknown --test unmount
 
-# End-to-end tests: everything on Chromium, then the suites whose screen runs on the engine under test
-# (`screen`, `remote`) with the screen on WPE WebKit (MiniBrowser, ADR 0015), then the remote suites
-# on WebKitGTK with the screen on Chromium (ADR 0021: the Linux window is WebKit). The other suites
-# put their screen on Chromium or have none, so a WPE pass would only repeat the first.
+# End-to-end tests: everything with the remote on Chromium, then the remote suites on WebKitGTK
+# (ADR 0021: the Linux window is WebKit). The screen is the real `sursum-screen`, offscreen
+# (ADR 0032); its drawing is checked by its own pixel tests in `just test`.
 # The Chromium pass runs `SURSUM_E2E_THREADS` tests at a time (default 3, for the CI runner's 4
-# cores: each test drives a server and two or three browsers); chromedriver takes many sessions and
-# each test has its own server and data. The `screen` suite's tests still take turns among
-# themselves (timing and screenshots of a full-size screen). The WPE
-# pass stays serial (WPEWebDriver allows one session), and so does the WebKitGTK pass (its driver
-# loses clicks under load; `click_until_shown`).
+# cores: each test drives a server, a screen and one or two browsers); chromedriver takes many
+# sessions and each test has its own server, screen and data. The WebKitGTK pass stays serial (its
+# driver allows one session and loses clicks under load; `click_until_shown`).
 e2e: build-web
     cargo build -p sursum-server --features e2e-hooks
+    cargo build -p sursum-screen
     SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
-    SURSUM_E2E_BROWSER=wpe cargo test -p sursum-e2e --test screen --test remote -- --ignored --test-threads=1
     SURSUM_E2E_BROWSER=chromium SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
         --test remote --test remote_live --test remote_sets --test remote_library --test remote_files \
         -- --ignored --test-threads=1
 
 # Screenshots of the screen and the remote, for a quick visual check.
 screenshots dir="screenshots": build-web
-    cargo build -p sursum-server
+    cargo build -p sursum-server -p sursum-screen
     cargo run -p sursum-e2e --example screenshots -- {{dir}}
 
 # Screenshots of the remote on a phone and on Android and 4:3 tablets upright and lying, every tab.
 remote-sizes dir="remote-sizes": build-web
-    cargo build -p sursum-server
+    cargo build -p sursum-server -p sursum-screen
     cargo run -p sursum-e2e --example remote_sizes -- {{dir}}
 
 # Regenerate the third-party license notices served at /licenses (commit the result).
 licenses:
     cargo about generate --fail -m crates/sursum-desktop/Cargo.toml -o crates/sursum-server/assets/licenses-server.html about.hbs
     cargo about generate --fail -m apps/remote/Cargo.toml -o crates/sursum-server/assets/licenses-web.html about.hbs
+    cargo about generate --fail -m crates/sursum-screen/Cargo.toml -o crates/sursum-server/assets/licenses-screen.html about.hbs
     sed -i 's/\r$//' crates/sursum-server/assets/licenses-*.html
 
 # Fail if the committed license notices are out of date.
@@ -143,15 +140,15 @@ lint:
     cargo fmt --all --check
     leptosfmt --check crates/sursum-slide apps
     cargo clippy --workspace --all-targets -- -D warnings
-    cargo clippy -p sursum-slide -p sursum-client -p sursum-screen -p sursum-remote --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy -p sursum-slide -p sursum-client -p sursum-remote --target wasm32-unknown-unknown -- -D warnings
     cargo-zigbuild clippy -p sursum-desktop --target x86_64-pc-windows-gnu --all-targets -- -D warnings
     scripts/check-spdx.sh
     scripts/msix-version-test.sh
     cargo deny check
 
-# Cross-compile the server for the Raspberry Pi (needs zig and cargo-zigbuild).
+# Cross-compile the server and the screen for the Raspberry Pi (needs zig and cargo-zigbuild).
 cross-pi: build-web
-    cargo zigbuild --release -p sursum-server --target aarch64-unknown-linux-gnu.2.36
+    cargo zigbuild --release -p sursum-server -p sursum-screen --target aarch64-unknown-linux-gnu.2.36
 
 # ZIP of the public-domain hymn library (library/public-domain) for Ustawienia → Import z OpenSong.
 library-zip:
@@ -166,40 +163,9 @@ update-keys:
     @test -n "${SURSUM_BUNDLE_KEY:-}" || { echo "set SURSUM_BUNDLE_KEY (public update key, see docs/releasing.md)" >&2; exit 1; }
     @test -f "${SURSUM_BUNDLE_SIGNING_KEY:-}" || { echo "set SURSUM_BUNDLE_SIGNING_KEY (path of the secret key file)" >&2; exit 1; }
 
-# The rebuilt WPE WebKit packages the image installs (ADR 0027), into target/wpe-debs: the assets
-# of the GitHub release that image/wpewebkit.sha256 names, each checked against the SHA-256 sum
-# committed there (ADR 0027 amendment of 2026-12-02), so every image and release installs exactly
-# the reviewed build. `just wpe-debs <run id>` takes that run's `wpewebkit-debs` artifact instead,
-# unchecked, to try a new build in a local trial image only.
-wpe-debs from="pinned":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Fetched into a staging folder and moved into place only when complete (and, pinned, checked),
-    # so a failed download or a wrong sum never leaves packages that `just image` would take.
-    rm -rf target/wpe-debs
-    mkdir -p target
-    staging=$(mktemp -d target/wpe-debs.XXXXXX)
-    trap 'rm -rf "$staging"' EXIT
-    case "{{from}}" in
-        pinned)
-            pin=image/wpewebkit.sha256
-            tag=$(sed -n 's/^# release: //p' "$pin")
-            test -n "$tag" || { echo "no '# release:' line in $pin" >&2; exit 1; }
-            sums=$(grep -Ev '^[[:space:]]*(#|$)' "$pin")
-            patterns=()
-            while read -r _ name; do patterns+=(--pattern "$name"); done <<< "$sums"
-            gh release download "$tag" --dir "$staging" "${patterns[@]}"
-            (cd "$staging" && sha256sum --check --strict) <<< "$sums" ;;
-        *[!0-9]* | "") echo "wpe-debs: no argument or a run id, not '{{from}}'" >&2; exit 1 ;;
-        *) gh run download "{{from}}" --name wpewebkit-debs --dir "$staging" ;;
-    esac
-    mv "$staging" target/wpe-debs
-    ls target/wpe-debs
-
-# Device image for a Raspberry Pi 5 (ADR 0013, image/) with this checkout's server in its
-# read-only system (ADR 0022) and the WPE WebKit screen (ADR 0027; the packages from
-# `just wpe-debs` in target/wpe-debs); `just image y` makes a diagnostic image (boot messages
-# instead of black).
+# Device image for a Raspberry Pi 5 (ADR 0013, image/) with this checkout's server and screen
+# (ADR 0032) in its read-only system (ADR 0022); `just image y` makes a diagnostic image (boot
+# messages instead of black).
 # Also writes the matching system update target/sursum-system-<version>.sursum-system,
 # the only way devices are updated. The version is `git describe`. Needs the update keys (see
 # update-keys) and the administrator's SSH public key (SURSUM_SSH_PUBKEY: a file, default
@@ -220,8 +186,6 @@ image diagnostic="n": update-keys cross-pi
            cp "$key" target/image/admin.pub ;;
     esac
     system_version="$(git describe --always --dirty)"
-    ls target/wpe-debs/libwpewebkit-2.0-1_*.deb >/dev/null \
-        || { echo "no rebuilt WPE WebKit packages in target/wpe-debs (just wpe-debs)" >&2; exit 1; }
     podman="${SURSUM_PODMAN:-podman}"
     # The build host runs natively (rpi-image-gen emulates only the arm64 root file system), so
     # pin it to this machine's architecture: an arm64 base image pulled earlier must not win.
@@ -230,9 +194,10 @@ image diagnostic="n": update-keys cross-pi
     $podman run --rm --privileged -v "$PWD:/src" localhost/sursum-image-builder \
         /opt/rpi-image-gen/rpi-image-gen build -S /src/image -c sursum.yaml -B /src/target/image/work -- \
         IGconf_sursum_server=/src/target/aarch64-unknown-linux-gnu/release/sursum-server \
+        IGconf_sursum_screen=/src/target/aarch64-unknown-linux-gnu/release/sursum-screen \
         IGconf_ssh_pubkey_user1=/src/target/image/admin.pub \
         IGconf_sursum_diagnostic_boot={{diagnostic}} \
-        IGconf_sursum_system_version="$system_version" IGconf_sursum_wpe_debs=/src/target/wpe-debs
+        IGconf_sursum_system_version="$system_version"
     out=target/image/work/image-sursum
     cargo run -q -p sursum-server -- system create --key "$SURSUM_BUNDLE_SIGNING_KEY" \
         --version "$system_version" --boot "$out/boot.vfat" --system "$out/system.erofs" \

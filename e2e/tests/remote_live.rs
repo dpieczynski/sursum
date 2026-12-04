@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use sursum_e2e::{
-    Browser, SCREEN_ROOT, Server, attribute, open_tab, shown_text, wait_for_slide, wait_until, with_engine,
+    Browser, Screen, Server, attribute, open_tab, shown_text, wait_for_slide, wait_until, with_engine,
+    with_screen,
 };
 use sursum_protocol::{Command, EndOfItem, Overlay, SongId};
 use thirtyfour::prelude::*;
@@ -15,11 +16,11 @@ use thirtyfour::prelude::*;
 /// Window sizes and the least number of set rows that must be fully visible in the Msza view.
 const SIZES: [(u32, u32, u64); 3] = [(360, 800, 3), (800, 1280, 7), (1280, 800, 9)];
 
-/// A remote page, a screen page and a scripted remote on a server with a ten-item set.
+/// A remote page, the screen and a scripted remote on a server with a ten-item set.
 async fn with_remote(
     width: u32,
     height: u32,
-    test: impl AsyncFnOnce(&mut Server, &WebDriver, &WebDriver) -> anyhow::Result<()>,
+    test: impl AsyncFnOnce(&mut Server, &Screen, &WebDriver) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let mut server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
     let mut control = server.remote("organist").await?;
@@ -28,8 +29,7 @@ async fn with_remote(
     }
     control.command(Command::GoToItemNumber { number: 1 }).await?;
     drop(control);
-    with_engine(Browser::Chromium, 640, 360, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), width, height, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             wait_until(Duration::from_secs(10), || async {
@@ -188,10 +188,7 @@ async fn black_turns_into_show_text_and_a_tapped_item_lifts_it() -> anyhow::Resu
     with_remote(1280, 800, async |_, screen, remote| {
         let cover = remote.find(By::Css(".area-pad [data-testid=black]")).await?;
         cover.click().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-overlay").await == "black"
-        })
-        .await?;
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "black" }).await?;
         // The remote gets its snapshot independently of the screen.
         wait_until(Duration::from_secs(5), || async {
             shown_text(&cover).await.is_ok_and(|text| text == "Pokaż tekst")
@@ -204,20 +201,15 @@ async fn black_turns_into_show_text_and_a_tapped_item_lifts_it() -> anyhow::Resu
             "the status dot stays green over black"
         );
         // "Dalej" moves on under black…
-        let key = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        let key = screen.attribute("data-slide-key");
         remote.find(By::Css("[data-testid=next]")).await?.click().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-slide-key").await != key
-        })
-        .await?;
-        anyhow::ensure!(attribute(screen, SCREEN_ROOT, "data-overlay").await == "black", "next lifted black");
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-slide-key") != key }).await?;
+        anyhow::ensure!(screen.attribute("data-overlay") == "black", "next lifted black");
         // …but choosing an item shows it.
         remote.find(By::Css("[data-testid=live-set] .set-row[data-number='2']")).await?.click().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-overlay").await == "none"
-        })
-        .await
-        .context("tapping an item must lift black")?;
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "none" })
+            .await
+            .context("tapping an item must lift black")?;
         wait_until(Duration::from_secs(5), || async {
             remote.find(By::Css("[data-testid=screen-status] .status-dot.live")).await.is_ok()
         })
@@ -251,11 +243,9 @@ async fn next_shows_a_gap_before_the_next_song_and_says_so() -> anyhow::Result<(
             step().await?;
         }
         step().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-slide-key").await.ends_with("~gap")
-        })
-        .await
-        .context("no empty slide after the song")?;
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-slide-key").ends_with("~gap") })
+            .await
+            .context("no empty slide after the song")?;
         anyhow::ensure!(caption().await?.starts_with("→ 2."), "the caption must name the next song");
         next.click().await?;
         wait_for_slide(screen, "v1#").await?;
@@ -334,11 +324,9 @@ async fn black_is_one_tap_away_from_other_views_on_a_phone() -> anyhow::Result<(
         let strip = remote.find(By::Css("[data-testid=live-strip]")).await?;
         anyhow::ensure!(strip.is_displayed().await?, "no live strip outside the Msza view");
         strip.find(By::Css("[data-testid=black]")).await?.click().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-overlay").await == "black"
-        })
-        .await
-        .context("the strip did not black the screen")?;
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "black" })
+            .await
+            .context("the strip did not black the screen")?;
         Ok(())
     })
     .await
@@ -406,19 +394,15 @@ async fn the_controls_work_in_browsers_that_cannot_vibrate() -> anyhow::Result<(
             .execute("delete Navigator.prototype.vibrate; return typeof navigator.vibrate;", Vec::new())
             .await?;
         anyhow::ensure!(missing.json().as_str() == Some("undefined"), "{:?}", missing.json());
-        let key = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        let key = screen.attribute("data-slide-key");
         remote.find(By::Css(".area-pad [data-testid=next]")).await?.click().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-slide-key").await != key
-        })
-        .await
-        .context("next did nothing")?;
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-slide-key") != key })
+            .await
+            .context("next did nothing")?;
         remote.find(By::Css(".area-pad [data-testid=black]")).await?.click().await?;
-        wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-overlay").await == "black"
-        })
-        .await
-        .context("black did nothing")?;
+        wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "black" })
+            .await
+            .context("black did nothing")?;
         Ok(())
     })
     .await
@@ -450,11 +434,9 @@ async fn black_is_one_tap_away_while_a_sheet_is_open() -> anyhow::Result<()> {
                 .click()
                 .await
                 .with_context(|| format!("{size}: the sheet covers the black button"))?;
-            wait_until(Duration::from_secs(5), || async {
-                attribute(screen, SCREEN_ROOT, "data-overlay").await == "black"
-            })
-            .await
-            .with_context(|| format!("{size}: black did not reach the screen"))?;
+            wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "black" })
+                .await
+                .with_context(|| format!("{size}: black did not reach the screen"))?;
             anyhow::ensure!(
                 remote.find(By::Css("[data-testid=search-sheet]")).await.is_ok(),
                 "{size}: blacking out closed the search"
@@ -504,7 +486,7 @@ async fn a_logo_on_screen_can_be_removed_and_brought_back() -> anyhow::Result<()
         let mut control = server.remote("admin").await?;
         control.command(Command::SetLogo { asset_id: Some(asset_id) }).await?;
         control.command(Command::SetOverlay { overlay: Overlay::Logo }).await?;
-        wait_until(Duration::from_secs(5), || async { screen.find(By::Css(".sursum-logo")).await.is_ok() })
+        wait_until(Duration::from_secs(5), || async { screen.shows([40, 60, 220]) })
             .await
             .context("the logo never reached the screen")?;
 
@@ -532,8 +514,7 @@ async fn a_logo_on_screen_can_be_removed_and_brought_back() -> anyhow::Result<()
         );
         // The logo was on screen: the screen turns black, not empty logo cover.
         wait_until(Duration::from_secs(5), || async {
-            attribute(screen, SCREEN_ROOT, "data-overlay").await == "black"
-                && screen.find(By::Css(".sursum-logo")).await.is_err()
+            screen.attribute("data-overlay") == "black" && !screen.shows([40, 60, 220])
         })
         .await
         .context("the screen must go black when its logo is removed")?;
@@ -549,10 +530,7 @@ async fn a_logo_on_screen_can_be_removed_and_brought_back() -> anyhow::Result<()
         })
         .await?;
         anyhow::ensure!(button.is_enabled().await?, "the LOGO button must work again");
-        anyhow::ensure!(
-            attribute(screen, SCREEN_ROOT, "data-overlay").await == "black",
-            "undo changed the screen"
-        );
+        anyhow::ensure!(screen.attribute("data-overlay") == "black", "undo changed the screen");
         Ok(())
     })
     .await

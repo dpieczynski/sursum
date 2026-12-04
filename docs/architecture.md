@@ -15,12 +15,13 @@
                                         │  (immutable A/B image, /persistent)       │
                                         └─────────▲─────────────────────────────────┘
                                                   │ ws://localhost (read-only)
-                                        WPE WebKit MiniBrowser on DRM → HDMI-A-1 (1080p60)
+                                        sursum-screen on KMS/DRM → HDMI-A-1 (1080p60)
+                                        (ADR 0032)
 ```
 
 **All logic lives on the server**: parsing, slide splitting, order, navigation, program and
-preview, search, editor validation and the screen layout (exclusion zones). Browsers draw and pick
-font sizes (that needs font metrics). Nothing is implemented twice.
+preview, search, editor validation, the screen layout (exclusion zones), font sizes and line
+breaks (ADR 0031). The remote's browsers and the screen only draw.
 
 The same server also runs at home inside the **desktop program** `sursum` (ADR 0020): on
 loopback, as a library without a screen, with the remote in a window of its own (WebView2 on
@@ -28,27 +29,31 @@ Windows, WebKitGTK 6.0 on Linux). Songs travel to the church as a `.sursum` file
 
 ## Crates and apps (ADR 0014)
 
-Everything is Rust. The apps are Leptos 0.8 CSR compiled to WebAssembly with Trunk.
+Everything is Rust. The remote is Leptos 0.8 CSR compiled to WebAssembly with Trunk; the screen
+is a native program (ADR 0032).
 
 | Crate | Role | Targets |
 |---|---|---|
 | `sursum-protocol` | shared serde types (data only) | native + wasm32 |
 | `sursum-core` | domain logic | native (server) |
 | `sursum-formats` | OpenSong import (songs, sets); OpenLyrics export is not built | native |
-| `sursum-server` | axum, WebSocket, SQLite, embedded apps (binary and library) | native |
+| `sursum-server` | axum, WebSocket, SQLite, the embedded remote (binary and library) | native |
 | `sursum-desktop` | the desktop program `sursum`: the server library plus a window, no logic | native (Windows, Linux) |
-| `sursum-slide` | shared slide rendering + font fitting | wasm32 (pure fit algorithm also native) |
-| `sursum-client` | shared WebSocket client (reconnect, heartbeat, status signal); the apps keep their own state | wasm32 |
-| `apps/screen`, `apps/remote` | Leptos CSR apps | wasm32 (Trunk) |
+| `sursum-font` | the bundled Lato Bold and its shaping, for the server's fitting and the screen's drawing | native |
+| `sursum-screen` | the screen: follows `/ws/screen`, draws on KMS/DRM in software (tiny-skia) | native (Linux; offscreen anywhere) |
+| `sursum-slide` | slide rendering for the remote's previews and calibration panel | wasm32 |
+| `sursum-client` | the remote's WebSocket client (reconnect, heartbeat, status signal) | wasm32 |
+| `apps/remote` | Leptos CSR app | wasm32 (Trunk) |
 
-Shared wasm crates share data and drawing, never domain logic.
+Shared crates share data, drawing and the font, never domain logic.
 
-The server embeds both apps' `dist` with rust-embed. Its `build.rs` also stores a brotli and a
-gzip copy of every text file (WebAssembly, JS, CSS, HTML), named by the SHA-256 of the original,
-and `http.rs` sends the copy the request's `Accept-Encoding` allows (`Content-Encoding`, `Vary:
-Accept-Encoding`); nothing is compressed while the server runs. Measured on 2026-12-02: WebKit
-2.54 (WPE, WebKitGTK) asks for gzip only, Chromium (so the Android WebView) for brotli only on
-loopback and gzip on a LAN address, so tablets and the screen get gzip and WebView2 in the
+The server embeds the remote's `dist` with rust-embed (the screen is native and loads nothing
+over HTTP but pictures). Its `build.rs` also stores a brotli and a gzip copy of every text file
+(WebAssembly, JS, CSS, HTML), named by the SHA-256 of the original, and `http.rs` sends the copy
+the request's `Accept-Encoding` allows (`Content-Encoding`, `Vary: Accept-Encoding`); nothing is
+compressed while the server runs. Measured on 2026-12-02: WebKit 2.54 (WebKitGTK, the Linux
+program's window) asks for gzip only, Chromium (so the Android WebView) for brotli only on
+loopback and gzip on a LAN address, so tablets and the Linux program get gzip and WebView2 in the
 Windows program brotli.
 
 ## Server state
@@ -81,25 +86,28 @@ active set (switching sets leaves the program alone, ADR 0005).
 
 ## Rendering
 
-- Fixed 1920×1080 stage scaled with `transform: scale()`; safe-area margins per device.
-- Two content layers (A/B) with **opaque** backgrounds: the next slide is drawn in the hidden
-  layer, then faded in over the old one after `document.fonts.ready` and `img.decode()`.
-  Interrupted transitions call `Animation.finish()`; only the newest state is drawn. With
-  nothing live (a server that could not restore the position) both layers are hidden: black.
+- Fixed 1920×1080 stage scaled to the display (the screen) or with `transform: scale()` (the
+  remote's previews); safe-area margins per device.
+- Two content layers (A/B) with **opaque** backgrounds (`sursum-screen/src/stage.rs`): the next
+  slide is drawn once its pictures are fetched and decoded, then faded in over the old one. A new
+  snapshot finishes a running crossfade; only the newest state is drawn. With nothing live (a
+  server that could not restore the position) the screen is black.
 - Black/logo overlay above everything; masks for exclusion zones below the overlay.
-- One text style for every screen (`sursum-slide/src/theme.rs`: centred white Lato Bold); it is
-  drawing, not data, so it is not in the snapshot.
+- One text style for every screen (centred white Lato Bold: `sursum-slide/src/theme.rs` for the
+  previews, `sursum-screen/src/text.rs` for the screen); it is drawing, not data, so it is not in
+  the snapshot.
 - One font size per deck, chosen **on the server** (`sursum_core::fit`, ADR 0031) with the glyph
-  metrics of the same Lato files the pages load (shaped with harfrust): binary search over integer
+  metrics of the same Lato files the pages load (shaped with harfrust through `sursum-font`, which
+  the screen draws with too): binary search over integer
   px from 36 to 120, **no line wrapping** (lines come from the slide compiler); only if 36 px is
   too wide does the server break long lines into rows. The result travels as `LiveSlide.fit`;
-  browsers only draw it and never measure text.
-- The remote preview uses the same `sursum-slide` Leptos components, CSS, fonts and stage, and the
-  same `fit`. The remotes do not share one engine with the screen: the screen is WPE WebKit (ADR
-  0027), the remotes Blink on Android and Windows, WebKit in the Linux desktop window (ADRs 0020,
-  0021). An end-to-end test checks that text drawn at the server's size fits on the screen and in
-  the preview in each of those engines; whether to draw everything with one engine is open (ADR
-  0031, roadmap "Later").
+  the screen and the browsers only draw it and never measure text.
+- The remote preview draws the same stage, fonts and `fit` with `sursum-slide`. The remotes do not
+  share one engine with the screen: the screen draws with tiny-skia (ADR 0032), the remotes with
+  Blink on Android and Windows, WebKit in the Linux desktop window (ADRs 0020, 0021). An
+  end-to-end test checks that text drawn at the server's size fits in the preview in those
+  engines; the screen's pixel tests check its rows. Whether to draw everything with one engine is
+  open (ADR 0031, roadmap "Later").
 
 ## The remote (ADR 0017)
 
@@ -110,16 +118,15 @@ on screen, slides, controls) never moves; narrow screens show a live strip in th
 Everything shown is derived from `RemoteState` (`live/info.rs` only puts it into words); shared
 parts (sheet, toast, banner, hold button, PIN field) are in `ui/`.
 
-## Display engine (ADRs 0027, 0015)
+## The screen (ADR 0032)
 
-The screen is WPE WebKit's MiniBrowser on the DRM platform, with no compositor: our trixie rebuild
-of Debian's 2.54 source package (`.github/workflows/wpewebkit.yml`), run by its own user with a
-localhost-only network (`deploy/kiosk/`). The display mode is the kernel's forced 1080p60. The
-kiosk unit starts the browser only once the server answers `/healthz` (`wait-for-server`), and the
-screen app reloads itself only when the server answers: a browser that reaches for a server that
-is down shows its own error page. Until the browser starts, nothing holds the display and it stays
-black. The screen follows an API contract that the WebDriver tests check in CI on WPE 2.54 with
-headless MiniBrowser. It replaced Chromium under cage after a spike on the pilot Pi (ADR 0027).
+The screen is `sursum-screen`, a native program in the kiosk unit, run by its own user with a
+localhost-only network (`deploy/kiosk/`). It draws in software into two KMS/DRM dumb buffers and
+page-flips them, with no compositor, no browser and no GPU; the display mode is the kernel's
+forced 1080p60. It is black from its first moment, waits for the server by itself and keeps the
+last frame while the server is away; systemd restarts it within a fraction of a second. It
+replaced WPE WebKit's MiniBrowser on DRM (ADR 0027, itself the successor of Chromium under cage)
+after the hardware check on the pilot Pi (`docs/native-screen-hardware-check.md`).
 
 ## Exclusion zones (ADR 0008)
 

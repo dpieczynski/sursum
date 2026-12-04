@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Harness for the end-to-end tests: starts the real server binary, talks to it like a remote
-//! over WebSocket, and opens browser sessions through a WebDriver server.
+//! over WebSocket, runs the real screen (`sursum-screen`, ADR 0032) offscreen, and opens browser
+//! sessions for the remote through a WebDriver server.
 //!
 //! Environment:
 //! - `SURSUM_SERVER_BIN`: server binary (default: `target/debug/sursum-server`; build it with
-//!   `--features e2e-hooks` for the first-frame and protocol-change tests);
-//! - `SURSUM_E2E_BROWSER`: `chromium` (default) or `wpe`, the engine under test (the screen's);
+//!   `--features e2e-hooks` for the protocol-change test);
+//! - `SURSUM_SCREEN_BIN`: screen binary (default: `target/debug/sursum-screen`);
+//! - `SURSUM_E2E_BROWSER`: `chromium` (default), the engine of tests that use one browser;
 //! - `SURSUM_E2E_REMOTE_BROWSER`: `chromium` (default) or `webkitgtk`, the remotes' engine (the
 //!   remote on WebKit, ADR 0021: the desktop program's Linux window is WebKitGTK);
 //! - `SURSUM_CHROMIUM_BINARY`: Chromium or Chrome (default `/usr/bin/chromium`, as in the
 //!   browsers image);
 //! - `SURSUM_WEBDRIVER_URL`: WebDriver server (default `http://127.0.0.1:9515` for Chromium,
-//!   `http://127.0.0.1:9516` for WPE, `http://127.0.0.1:9517` for WebKitGTK).
+//!   `http://127.0.0.1:9517` for WebKitGTK).
 //!
-//! The browsers run in the `sursum-browsers` and `sursum-wpe` containers with host networking
-//! (`just browsers`).
+//! The browsers run in the `sursum-browsers` container with host networking (`just browsers`).
 
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener};
@@ -137,7 +138,7 @@ impl Server {
         self.data_dir.path()
     }
 
-    /// The URL of a page on this server, e.g. `url("/screen/")`.
+    /// The URL of a page on this server, e.g. `url("/remote/")`.
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.addr)
     }
@@ -412,6 +413,109 @@ fn server_binary() -> PathBuf {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/sursum-server"))
 }
 
+fn screen_binary() -> PathBuf {
+    std::env::var_os("SURSUM_SCREEN_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/debug/sursum-screen"))
+}
+
+/// The real screen (ADR 0032) following a test server, as on the device, but offscreen: it
+/// writes what it shows (`shown.json`) and the frame (`frame.png`) into a folder of its own
+/// whenever it settles. It connects over loopback, so the server counts it as the device's
+/// screen (the screen guard, "screen connected" on the remotes).
+pub struct Screen {
+    child: Child,
+    folder: tempfile::TempDir,
+}
+
+/// What the screen shows (`shown.json`, written by `sursum-screen --offscreen`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct Shown {
+    pub deck_id: String,
+    pub slide_key: String,
+    pub font_px: Option<u32>,
+    pub transitions: u32,
+    /// `none`, `black` or `logo`: the overlay the server asked for.
+    pub overlay: String,
+    pub calibration: bool,
+}
+
+impl Screen {
+    /// Starts a screen following the server at `address` (a [`Server`]'s `addr`) and waits for
+    /// its first (black) frame.
+    pub async fn start(address: SocketAddr) -> anyhow::Result<Screen> {
+        let folder = tempfile::tempdir()?;
+        let child = Process::new(screen_binary())
+            .arg("--server")
+            .arg(address.to_string())
+            .arg("--offscreen")
+            .arg(folder.path())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(folder.path().join("screen.log"))?)
+            .spawn()
+            .with_context(|| format!("starting {}", screen_binary().display()))?;
+        let screen = Screen { child, folder };
+        wait_until(Duration::from_secs(10), || async { screen.frame().is_some() })
+            .await
+            .context("the screen never drew its first frame")?;
+        Ok(screen)
+    }
+
+    /// What the screen shows now (nothing before its first frame).
+    pub fn shown(&self) -> Shown {
+        std::fs::read(self.folder.path().join("shown.json"))
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// One fact of [`Screen::shown`] by the name the web screen's test attribute had
+    /// (`data-slide-key`, `data-deck-id`, `data-transitions`, `data-overlay`).
+    pub fn attribute(&self, name: &str) -> String {
+        let shown = self.shown();
+        match name {
+            "data-slide-key" => shown.slide_key,
+            "data-deck-id" => shown.deck_id,
+            "data-transitions" => shown.transitions.to_string(),
+            "data-overlay" => shown.overlay,
+            "data-font-px" => shown.font_px.map(|px| px.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    /// The last settled frame, 1920×1080.
+    pub fn frame(&self) -> Option<image::RgbaImage> {
+        let png = std::fs::read(self.folder.path().join("frame.png")).ok()?;
+        Some(image::load_from_memory(&png).ok()?.to_rgba8())
+    }
+
+    /// Whether the last settled frame has a pixel of (nearly) this colour, e.g. a test logo's.
+    pub fn shows(&self, rgb: [u8; 3]) -> bool {
+        self.frame().is_some_and(|frame| {
+            frame.pixels().any(|pixel| {
+                pixel.0[..3].iter().zip(rgb).all(|(channel, wanted)| channel.abs_diff(wanted) <= 8)
+            })
+        })
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts a screen following the server at `address`, runs `test` with it and stops it
+/// afterwards.
+pub async fn with_screen(
+    address: SocketAddr,
+    test: impl AsyncFnOnce(&Screen) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let screen = Screen::start(address).await?;
+    test(&screen).await
+}
+
 /// A remote driven from the test over WebSocket (faster and more precise than clicking).
 pub struct Remote {
     socket: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
@@ -493,8 +597,6 @@ pub fn profile_with_zone(margin: u32, zone: sursum_protocol::Rect) -> Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Browser {
     Chromium,
-    /// WPE WebKit's MiniBrowser, headless: the screen's engine and browser (ADR 0015, ADR 0027).
-    Wpe,
     /// WebKitGTK's MiniBrowser: WebKit in a window whose size can be set, for the remote
     /// (ADR 0021).
     WebKitGtk,
@@ -513,7 +615,6 @@ impl Browser {
 
     fn named_in(variable: &str) -> Browser {
         match std::env::var(variable).as_deref() {
-            Ok("wpe") => Browser::Wpe,
             Ok("webkitgtk") => Browser::WebKitGtk,
             _ => Browser::Chromium,
         }
@@ -522,7 +623,6 @@ impl Browser {
     fn webdriver_url(self) -> String {
         std::env::var("SURSUM_WEBDRIVER_URL").unwrap_or_else(|_| match self {
             Browser::Chromium => "http://127.0.0.1:9515".to_owned(),
-            Browser::Wpe => "http://127.0.0.1:9516".to_owned(),
             Browser::WebKitGtk => "http://127.0.0.1:9517".to_owned(),
         })
     }
@@ -540,15 +640,6 @@ impl Browser {
                     ],
                 },
             }),
-            // MiniBrowser takes its size only from `--size` (WebDriver cannot set it).
-            Browser::Wpe => serde_json::json!({
-                "wpe:browserOptions": {
-                    "binary": "/usr/lib/x86_64-linux-gnu/wpe-webkit-2.0/MiniBrowser",
-                    "args": [
-                        "--automation", "--headless", "--bg-color=black", format!("--size={width}x{height}"),
-                    ],
-                },
-            }),
             Browser::WebKitGtk => serde_json::json!({
                 "webkitgtk:browserOptions": {
                     "binary": "/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/MiniBrowser",
@@ -563,17 +654,6 @@ impl Browser {
     /// Opens a browser window of the given size.
     pub async fn open(self, width: u32, height: u32) -> anyhow::Result<WebDriver> {
         let driver = WebDriver::new(self.webdriver_url(), self.capabilities(width, height)).await?;
-        if self == Browser::Wpe {
-            // MiniBrowser takes its size only from `--size`; check it took, so the screen tests
-            // never fall back to a smaller view unnoticed.
-            let inner: (u32, u32) =
-                driver.execute("return [innerWidth, innerHeight]", Vec::new()).await?.convert()?;
-            anyhow::ensure!(
-                inner == (width, height),
-                "MiniBrowser opened at {inner:?}, not {width}x{height}"
-            );
-            return Ok(driver);
-        }
         // The launch flags set the size; ask through WebDriver as well.
         let _ = driver.set_window_rect(0, 0, width, height).await;
         if self == Browser::WebKitGtk {
@@ -589,8 +669,9 @@ impl Browser {
     }
 }
 
-/// Opens a browser window, runs `test` with it and always closes the session afterwards (WPE
-/// WebDriver allows only one session at a time, so a leaked session would break later tests).
+/// Opens a browser window, runs `test` with it and always closes the session afterwards
+/// (WebKitGTK's WebDriver allows only one session at a time, so a leaked session would break
+/// later tests).
 pub async fn with_browser(
     width: u32,
     height: u32,
@@ -699,16 +780,11 @@ pub async fn attribute(driver: &WebDriver, selector: &str, name: &str) -> String
     }
 }
 
-/// Selector of the screen's root layer, which carries the test attributes.
-pub const SCREEN_ROOT: &str = ".sursum-screen [data-transitions]";
-
 /// Waits until the screen shows a slide with a given key prefix (e.g. `v1#`).
-pub async fn wait_for_slide(driver: &WebDriver, key_prefix: &str) -> anyhow::Result<()> {
-    wait_until(Duration::from_secs(10), || async {
-        attribute(driver, SCREEN_ROOT, "data-slide-key").await.starts_with(key_prefix)
-    })
-    .await
-    .with_context(|| format!("screen never showed a slide starting with {key_prefix:?}"))
+pub async fn wait_for_slide(screen: &Screen, key_prefix: &str) -> anyhow::Result<()> {
+    wait_until(Duration::from_secs(10), || async { screen.shown().slide_key.starts_with(key_prefix) })
+        .await
+        .with_context(|| format!("screen never showed a slide starting with {key_prefix:?}"))
 }
 
 /// A screenshot decoded to RGBA pixels.

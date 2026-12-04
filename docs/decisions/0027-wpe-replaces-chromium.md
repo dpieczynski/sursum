@@ -1,8 +1,8 @@
 # 0027 — WPE WebKit on DRM replaces Chromium under cage
 
-Status: Accepted (2026-11-25). Supersedes the engine choice of ADR 0009 and closes its WPE-on-DRM
-spike (amendment of 2026-11-19); ADR 0015's API contract stays and now describes the shipped
-engine.
+Status: *Superseded by ADR 0032* (2026-12-04): the screen is a native program on KMS/DRM, and the
+device carries no browser engine. Accepted 2026-11-25; it superseded the engine choice of ADR 0009
+and closed its WPE-on-DRM spike (amendment of 2026-11-19).
 
 ## Context
 The spike of ADR 0009's amendment ran on the pilot Pi 5 on 2026-11-24/25: an image of v0.3.0 with

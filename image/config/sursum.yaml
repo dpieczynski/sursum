@@ -15,8 +15,9 @@ device:
 image:
   name: sursum
   boot_part_size: 128M
-  # The browser needs far more than the base image's 512M (the system is about 430M now; a slot
-  # cannot grow on a device once flashed, so it keeps room for later releases).
+  # More than the base image's 512M: the browser screen once needed most of it (the system was
+  # about 430M with WPE WebKit, ADR 0027). A slot cannot grow on a device once flashed, so this
+  # stays, which keeps room for later releases (and for video, M9).
   system_part_size: 1500M
   # Small in the image: sursum-grow-persistent grows it to fill the card before its first mount
   # (rpi-image-gen itself does not). Holds the data (/var/lib/sursum), /home, the journal and both slots' /var.

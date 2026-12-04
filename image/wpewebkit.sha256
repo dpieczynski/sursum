@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# The rebuilt WPE WebKit packages every image installs (ADR 0027): the assets of this GitHub
-# release, published by .github/workflows/wpewebkit.yml, and their SHA-256 sums. `just wpe-debs`
-# downloads exactly these files and fails unless every sum matches; a new build is taken only by
-# committing its release's SHA256SUMS here under its tag.
-# release: wpewebkit-2.54.3-1-deb13sursum1
-6ebc607312de201bc50015ebac9ef332f6fb6738435f5aaeb94fb7c578a5e6ae  libwpewebkit-2.0-1_2.54.3-1-deb13sursum1_arm64.deb
-5c74dc3aeea67bae1d340a7c8161df2dc5e9ddebce21a5e7642ea7a560e20858  libwpewebkit-2.0-dev_2.54.3-1-deb13sursum1_arm64.deb
-7036a66d01d22fb4b1c270aabfdaaad2bb48eb02ff49e838122e7054852d1b37  wpewebkit-webdriver_2.54.3-1-deb13sursum1_arm64.deb

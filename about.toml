@@ -18,8 +18,8 @@ accepted = [
     "LGPL-3.0-or-later",
     "GPL-3.0-or-later",
 ]
-# Only what ships: the server, the desktop program (which contains it) and the two web apps (not
-# tests or tools).
+# Only what ships: the server, the desktop program (which contains it), the screen and the remote
+# (not tests or tools).
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",

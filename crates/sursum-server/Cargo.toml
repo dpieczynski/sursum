@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sursum-server"
-description = "The sursum server: state actor, HTTP and WebSocket API, embedded web apps."
+description = "The sursum server: state actor, HTTP and WebSocket API, the embedded remote."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ name = "sursum-server"
 path = "src/main.rs"
 
 [features]
-# Test-only hooks for the WebDriver suite (e.g. delaying WebAssembly to check the first frame).
+# Test-only hooks for the end-to-end suite (e.g. speaking another protocol version).
 e2e-hooks = []
 
 [dependencies]
@@ -22,7 +22,7 @@ sursum-protocol.workspace = true
 sursum-core.workspace = true
 sursum-formats.workspace = true
 sha2.workspace = true
-wuff.workspace = true
+sursum-font.workspace = true
 uuid.workspace = true
 getrandom.workspace = true
 ed25519-dalek.workspace = true

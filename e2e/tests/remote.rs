@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Remote tests: operating the screen from the remote page, and text drawn at the server's size
-//! fitting on the screen and in the preview (ADR 0031).
+//! Remote tests: operating the screen (the real `sursum-screen`, offscreen) from the remote page,
+//! and text drawn at the server's size fitting in the preview (ADR 0031).
 //! The remote runs on Chromium, or on WebKitGTK with `SURSUM_E2E_REMOTE_BROWSER=webkitgtk`
 //! (ADR 0021). Ignored by default: run them with `just e2e`.
 
@@ -9,22 +9,16 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use sursum_e2e::{
-    Browser, SCREEN_ROOT, Server, attribute, click_until_shown, open_tab, shown_text, typed, wait_for_slide,
-    wait_until, with_engine,
+    Browser, Server, attribute, click_until_shown, open_tab, shown_text, typed, wait_for_slide, wait_until,
+    with_engine, with_screen,
 };
 use thirtyfour::prelude::*;
-
-/// The screen uses the engine under test; the remote uses its own (`Browser::for_remote`).
-fn screen_engine() -> Browser {
-    Browser::from_env()
-}
 
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn buttons_on_the_remote_drive_the_screen() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 800, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             let next = remote.query(By::Css("[data-testid=next]")).first().await?;
@@ -37,16 +31,12 @@ async fn buttons_on_the_remote_drive_the_screen() -> anyhow::Result<()> {
             next.click().await?;
             wait_for_slide(screen, "v1#").await?;
             remote.find(By::Css("[data-testid=black]")).await?.click().await?;
-            wait_until(Duration::from_secs(5), || async {
-                attribute(screen, SCREEN_ROOT, "data-overlay").await == "black"
-            })
-            .await?;
+            wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "black" })
+                .await?;
             // Black is a toggle: one more tap shows the slide again.
             remote.find(By::Css("[data-testid=black]")).await?.click().await?;
-            wait_until(Duration::from_secs(5), || async {
-                attribute(screen, SCREEN_ROOT, "data-overlay").await == "none"
-            })
-            .await?;
+            wait_until(Duration::from_secs(5), || async { screen.attribute("data-overlay") == "none" })
+                .await?;
             Ok(())
         })
         .await
@@ -118,10 +108,9 @@ async fn freeze_control(
 async fn a_stale_next_from_a_second_remote_is_refused_and_the_screen_advances_once() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
     server.remote("setup").await?.command(sursum_protocol::Command::GoToItemNumber { number: 1 }).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         wait_for_slide(screen, "v1#").await?;
-        let first = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+        let first = screen.attribute("data-slide-key");
         // Two operators: the first on Chromium, the second on the remote engine under test (WebKit's
         // drivers allow one session at a time).
         with_engine(Browser::Chromium, 1280, 800, async |first_remote| {
@@ -146,14 +135,14 @@ async fn a_stale_next_from_a_second_remote_is_refused_and_the_screen_advances_on
                             .context("the second remote never froze")??;
                         first_remote.find(By::Css("[data-testid=next]")).await?.click().await?;
                         wait_until(Duration::from_secs(5), || async {
-                            attribute(screen, SCREEN_ROOT, "data-slide-key").await != first
+                            screen.attribute("data-slide-key") != first
                         })
                         .await
                         .context(
                             "the first press did not reach the screen while the second remote was frozen",
                         )?;
                         // Read while the second remote is still frozen: the slide of the first press.
-                        anyhow::Ok(attribute(screen, SCREEN_ROOT, "data-slide-key").await)
+                        anyhow::Ok(screen.attribute("data-slide-key"))
                     }
                     .await;
                     // Let the second remote go on in any case, so its script ends.
@@ -170,7 +159,7 @@ async fn a_stale_next_from_a_second_remote_is_refused_and_the_screen_advances_on
                 // have reached the screen.
                 let toast = second_remote.query(By::Css("[data-testid=toast]")).first().await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                let now = attribute(screen, SCREEN_ROOT, "data-slide-key").await;
+                let now = screen.attribute("data-slide-key");
                 anyhow::ensure!(now == advanced, "the screen moved on from {advanced} to {now}");
                 let text = shown_text(&toast.context("the second remote showed no toast")?).await?;
                 anyhow::ensure!(text.contains("Już przełączone przez inny pilot"), "toast says {text:?}");
@@ -220,7 +209,7 @@ struct Drawn {
     widths: Vec<f64>,
 }
 
-/// Reads the drawn text box under `root` (the screen's visible layer or a remote preview): its
+/// Reads the drawn text box under `root` (a remote preview): its
 /// width, whether it scrolls (overflow), and each row's text and drawn width. Widths are in the
 /// stage's own pixels: a preview's stage is scaled, so its sizes are divided by the scale.
 async fn drawn(driver: &WebDriver, root: &str) -> anyhow::Result<Option<Drawn>> {
@@ -314,8 +303,11 @@ const DRAWN_TOLERANCE: f64 = 0.005;
 
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
-async fn text_drawn_at_the_servers_size_fits_on_the_screen_and_in_the_preview() -> anyhow::Result<()> {
-    let typeface = sursum_server::typeface::load()?;
+async fn text_drawn_at_the_servers_size_fits_in_the_preview() -> anyhow::Result<()> {
+    // The screen shapes and draws with this very typeface (`sursum-font`, ADR 0032), so only the
+    // browsers' previews can differ from the server's measure; the screen's pixel tests check
+    // that its rows are centred and as wide as measured.
+    let typeface = sursum_font::bundled()?;
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
     let mut control = server.remote("organist").await?;
     // A zone on the right: the text area is narrower than the stage, as next to a pillar.
@@ -323,10 +315,8 @@ async fn text_drawn_at_the_servers_size_fits_on_the_screen_and_in_the_preview() 
     control.command(zone).await?;
     let wide = server.new_song("Szeroka", WIDE_LYRICS).await?;
     let long = server.new_song("Długa", LONG_LYRICS).await?;
-    let screen_name = format!("{:?} (screen)", screen_engine());
     let remote_name = format!("{:?} (preview)", Browser::for_remote());
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 800, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             let mut largest: f64 = 0.0;
@@ -344,15 +334,21 @@ async fn text_drawn_at_the_servers_size_fits_on_the_screen_and_in_the_preview() 
                     }
                     anyhow::ensure!(live.slide_index == slide_index, "slide {slide_index} is not live");
                     let (font_px, rows) = expected_rows(&live);
-                    let visible = ".sursum-screen .sursum-content[style*='opacity: 1']";
-                    let on_screen = check_drawn(&screen_name, screen, visible, font_px, &rows, &typeface);
-                    largest = largest.max(on_screen.await?);
+                    let key = live.deck.slides[slide_index as usize].key.as_str().to_owned();
+                    wait_until(Duration::from_secs(5), || async {
+                        let shown = screen.shown();
+                        shown.slide_key == key && shown.font_px == Some(font_px)
+                    })
+                    .await
+                    .with_context(|| {
+                        format!("the screen does not show slide {slide_index} at {font_px} px")
+                    })?;
                     let preview = "[data-testid=preview-live] .sursum-layer";
                     largest = largest
                         .max(check_drawn(&remote_name, remote, preview, font_px, &rows, &typeface).await?);
                 }
             }
-            eprintln!("largest drawn/measured width: {largest:.5} ({screen_name}, {remote_name})");
+            eprintln!("largest drawn/measured width: {largest:.5} ({remote_name})");
             Ok(())
         })
         .await
@@ -364,8 +360,7 @@ async fn text_drawn_at_the_servers_size_fits_on_the_screen_and_in_the_preview() 
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn search_without_diacritics_and_show_now() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 800, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             let search = remote.query(By::Css("[data-testid=search]")).first().await?;
@@ -379,7 +374,7 @@ async fn search_without_diacritics_and_show_now() -> anyhow::Result<()> {
             show.wait_until().clickable().await?;
             show.click().await?;
             wait_for_slide(screen, "v1#").await?;
-            let deck = attribute(screen, SCREEN_ROOT, "data-deck-id").await;
+            let deck = screen.attribute("data-deck-id");
             anyhow::ensure!(!deck.is_empty(), "the screen shows no deck");
             // The sheet closes and the set list is back. The song is already in the set, so it is
             // shown from there, not added twice.
@@ -398,8 +393,7 @@ async fn search_without_diacritics_and_show_now() -> anyhow::Result<()> {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn new_song_typed_in_the_editor_goes_on_screen() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 900, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             remote.query(By::Css("[data-testid=tab-zestaw]")).first().await?.wait_until().clickable().await?;
@@ -494,8 +488,7 @@ async fn reqwest_like_get(url: &str) -> anyhow::Result<String> {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn editing_the_set_on_the_remote_never_changes_the_screen() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         server
             .remote("organist")
             .await?
@@ -503,9 +496,9 @@ async fn editing_the_set_on_the_remote_never_changes_the_screen() -> anyhow::Res
             .await?;
         wait_for_slide(screen, "v1#").await?;
         let before = (
-            attribute(screen, SCREEN_ROOT, "data-deck-id").await,
-            attribute(screen, SCREEN_ROOT, "data-slide-key").await,
-            attribute(screen, SCREEN_ROOT, "data-transitions").await,
+            screen.attribute("data-deck-id"),
+            screen.attribute("data-slide-key"),
+            screen.attribute("data-transitions"),
         );
         with_engine(Browser::for_remote(), 1280, 900, async |remote| {
             remote.goto(server.url("/remote/")).await?;
@@ -550,9 +543,9 @@ async fn editing_the_set_on_the_remote_never_changes_the_screen() -> anyhow::Res
         })
         .await?;
         let after = (
-            attribute(screen, SCREEN_ROOT, "data-deck-id").await,
-            attribute(screen, SCREEN_ROOT, "data-slide-key").await,
-            attribute(screen, SCREEN_ROOT, "data-transitions").await,
+            screen.attribute("data-deck-id"),
+            screen.attribute("data-slide-key"),
+            screen.attribute("data-transitions"),
         );
         anyhow::ensure!(before == after, "set edits changed the screen: {before:?} -> {after:?}");
         Ok(())
@@ -672,8 +665,7 @@ async fn a_new_device_asks_the_first_remote_for_a_pin_and_then_runs() -> anyhow:
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn exclusion_zone_is_drawn_on_the_remote_and_masked_on_the_screen() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 900, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             wait_until(Duration::from_secs(10), || async {
@@ -691,11 +683,10 @@ async fn exclusion_zone_is_drawn_on_the_remote_and_masked_on_the_screen() -> any
             .await?;
             start.wait_until().clickable().await?;
             start.click().await?;
-            wait_until(Duration::from_secs(5), || async {
-                screen.find(By::Css("[data-calibration]")).await.is_ok()
-            })
-            .await
-            .map_err(|error| error.context("the screen never showed the test card"))?;
+            wait_until(Duration::from_secs(5), || async { screen.shown().calibration })
+                .await
+                .map_err(|error| error.context("the screen never showed the test card"))?;
+            let card = screen.frame().context("no frame")?;
 
             // Drag a strip over the left fifth of the frame on the tablet.
             // The frame has the on-screen size; the stage inside is scaled with a transform.
@@ -711,26 +702,32 @@ async fn exclusion_zone_is_drawn_on_the_remote_and_masked_on_the_screen() -> any
                 .release()
                 .perform()
                 .await?;
-            wait_until(Duration::from_secs(5), || async {
-                screen.find(By::Css(".sursum-calibration-zone")).await.is_ok()
-            })
-            .await
-            .map_err(|error| error.context("the drawn zone never reached the screen"))?;
+            // The zone appears on the card, tinted red (ADR 0008).
+            wait_until(Duration::from_secs(5), || async { screen.shows([0xef, 0x44, 0x44]) })
+                .await
+                .map_err(|error| error.context("the drawn zone never reached the screen"))?;
+            anyhow::ensure!(!sursum_e2e::is_black(&card, 0, 0, 1920, 1080), "the card is drawn");
 
             remote.find(By::XPath("//button[text()='Zamknij']")).await?.click().await?;
-            wait_until(Duration::from_secs(5), || async {
-                screen.find(By::Css("[data-calibration]")).await.is_err()
-            })
-            .await?;
+            wait_until(Duration::from_secs(5), || async { !screen.shown().calibration }).await?;
             // The zone stays as a black mask: x ≈ 0.1 × 1920 = 192 px, width ≈ 0.15 × 1920 = 288 px.
-            let style = screen.find(By::Css(".sursum-mask")).await?.attr("style").await?.unwrap_or_default();
-            let pixels = |name: &str| -> Option<f64> {
-                let start = style.find(&format!("{name}:"))? + name.len() + 1;
-                style[start..].split("px").next()?.trim().parse().ok()
-            };
-            let (left, mask_width) = (pixels("left").unwrap_or(-1.0), pixels("width").unwrap_or(-1.0));
-            anyhow::ensure!((left - 192.0).abs() < 40.0, "mask starts at {left} px ({style})");
-            anyhow::ensure!((mask_width - 288.0).abs() < 40.0, "mask is {mask_width} px wide ({style})");
+            let mut check = server.remote("check").await?;
+            let zone = check.state().await?.screen_profile.exclusions.first().context("no zone")?.rect;
+            anyhow::ensure!((f64::from(zone.x) - 192.0).abs() < 40.0, "the zone starts at {} px", zone.x);
+            anyhow::ensure!(
+                (f64::from(zone.width) - 288.0).abs() < 40.0,
+                "the zone is {} px wide",
+                zone.width
+            );
+            // With a slide shown, the zone stays black.
+            check.command(sursum_protocol::Command::GoToItemNumber { number: 1 }).await?;
+            wait_for_slide(screen, "v1#").await?;
+            let frame = screen.frame().context("no frame")?;
+            anyhow::ensure!(
+                sursum_e2e::is_black(&frame, zone.x, zone.y, zone.width, zone.height),
+                "the masked zone is not black"
+            );
+            anyhow::ensure!(!sursum_e2e::is_black(&frame, 0, 0, 1920, 1080), "no slide drawn");
             Ok(())
         })
         .await
@@ -785,8 +782,7 @@ async fn power_state(remote: &WebDriver) -> String {
 #[ignore = "needs a WebDriver server (just e2e)"]
 async fn a_pedal_key_can_be_learned_and_page_keys_work_even_while_typing() -> anyhow::Result<()> {
     let server = Server::start_with(&[], Some("transition_ms = 0\n")).await?;
-    with_engine(screen_engine(), 1920, 1080, async |screen| {
-        screen.goto(server.url("/screen/")).await?;
+    with_screen(server.addr, async |screen| {
         with_engine(Browser::for_remote(), 1280, 900, async |remote| {
             remote.goto(server.url("/remote/")).await?;
             wait_until(Duration::from_secs(10), || async {
@@ -830,13 +826,10 @@ async fn a_pedal_key_can_be_learned_and_page_keys_work_even_while_typing() -> an
             let search = remote.find(By::Css(".search-input")).await?;
             search.send_keys("b").await?;
             tokio::time::sleep(Duration::from_millis(300)).await;
-            anyhow::ensure!(
-                attribute(screen, SCREEN_ROOT, "data-overlay").await == "none",
-                "typing blacked out"
-            );
+            anyhow::ensure!(screen.attribute("data-overlay") == "none", "typing blacked out");
             search.send_keys(Key::PageDown).await?;
             wait_until(Duration::from_secs(10), || async {
-                !attribute(screen, SCREEN_ROOT, "data-slide-key").await.starts_with("v2#")
+                !screen.attribute("data-slide-key").starts_with("v2#")
             })
             .await?;
             Ok(())

@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-11-16). Complements ADR 0009 (Chromium stays the default engine). Since ADR
 0027 (2026-11-25) WPE WebKit is the shipped engine, so this contract now describes the device; the
-tests run WPE 2.54 with MiniBrowser since the same day, and cog is gone (amendment below).
+tests run WPE 2.54 with MiniBrowser since the same day, and cog is gone (amendment below). Its
+screen half is superseded by ADR 0032 (2026-12-04: the screen is native, no browser); the API
+contract stays for the remote on WebKit (ADR 0021).
 
 ## Context
 ADR 0009 keeps Chromium under cage but leaves WPE WebKit + cog as the most likely alternative

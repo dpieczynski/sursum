@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sursum-client"
-description = "WebSocket client and state store shared by the sursum web apps (Leptos)."
+description = "WebSocket client of the sursum remote (Leptos)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -170,11 +170,10 @@ which add restrictions the GPL forbids):
 ```sh
 set -a; . ~/.config/sursum/bundle-key.pub; set +a
 export SURSUM_BUNDLE_SIGNING_KEY=~/.config/sursum/bundle-signing.key
-just wpe-debs   # once: the rebuilt WPE WebKit packages (ADR 0027), checked against image/wpewebkit.sha256
 just image
 ```
 
-This builds the server for the Pi with the public key compiled in, the card image
+This builds the server (with the public key compiled in) and the screen for the Pi, the card image
 `target/image/work/image-sursum/sursum.img` and the update
 `target/sursum-system-<version>.sursum-system`, and checks the update against the key, so a
 secret that does not match the public key fails the build instead of producing an update every
@@ -191,7 +190,7 @@ choose the `.sursum-system` file. Then:
 2. The root unit writes the update to the other A/B slot with the running system's server and
    restarts into it once (tryboot). The remote shows the steps and reconnects by itself.
 3. The new system is on trial: if the server answers `/healthz/trial` (its state works and the
-   kiosk's screen page is connected) and the kiosk unit runs, for 30 s within three minutes, it
+   screen is connected) and the kiosk unit runs, for 30 s within three minutes, it
    becomes the default. Otherwise the device restarts and the firmware starts the old
    slot again.
 4. Back in the old slot, before the old server starts, `sursum-system-check` puts the database

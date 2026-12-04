@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "sursum-screen"
+description = "The audience screen (ADR 0032): draws the server's snapshots straight onto KMS/DRM, nothing else."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sursum-screen"
+path = "src/main.rs"
+
+[dependencies]
+sursum-protocol.workspace = true
+sursum-font.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+tiny-skia.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
+
+# The display itself: DRM/KMS dumb buffers, Linux only. Elsewhere the screen runs offscreen.
+[target.'cfg(target_os = "linux")'.dependencies]
+drm.workspace = true
+rustix = { version = "1.1.6", features = ["event"] }
+
+[dev-dependencies]
+# The remote's previews draw with sursum-slide; its rule for the slide shown at a live position
+# is checked against this crate's twin.
+sursum-slide.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

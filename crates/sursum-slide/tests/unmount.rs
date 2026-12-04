@@ -2,9 +2,7 @@
 //! Components that outlive nothing (`just test-wasm`): on the remote a preview is mounted and
 //! unmounted many times (every editor preview refresh), and work it started may finish after it is
 //! gone. A panic in WebAssembly leaves the whole remote dead until a reload, so such late work must
-//! notice that its signals were disposed instead of reading them. The screen's transition loop
-//! (waiting for the font, a picture or a frame) gets the same treatment, and a snapshot that
-//! arrives while it waits for a frame wins over the one it carries.
+//! notice that its signals were disposed instead of reading them.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -14,10 +12,9 @@ use std::time::Duration;
 
 use leptos::prelude::*;
 use sursum_protocol::{
-    Deck, DeckId, ItemId, LiveSlide, Overlay, Rect, Rev, ScreenLayout, ScreenState, Slide, SlideBody,
-    SlideKey, SlidePart, TextFit,
+    Deck, DeckId, ItemId, LiveSlide, Rect, ScreenLayout, Slide, SlideBody, SlideKey, SlidePart, TextFit,
 };
-use sursum_slide::{LayeredStage, PreviewData, SlidePreview};
+use sursum_slide::{PreviewData, SlidePreview};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -99,27 +96,6 @@ fn preview_data(group: &str) -> PreviewData {
     PreviewData { live: live(deck(group), 0), layout: whole_scene() }
 }
 
-/// What the screen gets when slide `slide_index` of `deck` is live, cut without a crossfade.
-fn snapshot(deck: &Deck, slide_index: u32) -> ScreenState {
-    ScreenState {
-        rev: Rev(slide_index + 1),
-        live: Some(live(deck.clone(), slide_index)),
-        overlay: Overlay::None,
-        transition_ms: 0,
-        layout: whole_scene(),
-        calibration: None,
-        logo: None,
-    }
-}
-
-/// Waits until the slide font has loaded (or failed to), as the screen does before showing text.
-async fn fonts_loaded() {
-    add_slide_css();
-    let fonts = document().fonts();
-    let _ = wasm_bindgen_futures::JsFuture::from(fonts.load_with_text("700 100px \"Lato\"", "AĄ")).await;
-    let _ = wasm_bindgen_futures::JsFuture::from(fonts.ready().unwrap()).await;
-}
-
 /// Resolves after one turn of the microtask queue.
 async fn microtask() {
     let _ =
@@ -151,57 +127,4 @@ async fn a_preview_unmounted_right_after_mounting_does_not_panic() {
     }
     sleep_ms(200).await;
     assert!(!panicked(), "late work of an unmounted preview panicked");
-}
-
-#[wasm_bindgen_test]
-async fn a_screen_unmounted_during_a_transition_does_not_panic() {
-    watch_panics();
-    // The snapshot outlives the stage, as the screen app's state signal would.
-    let state = RwSignal::new(None::<ScreenState>);
-    for turns in 0..TURNS {
-        let parent = container();
-        let mounted = leptos::mount::mount_to(parent.clone(), move || {
-            view! { <LayeredStage state=state /> }
-        });
-        state.set(Some(snapshot(&deck(&format!("screen-unmount-{turns}")), 0)));
-        for _ in 0..turns {
-            microtask().await;
-        }
-        drop(mounted);
-        parent.remove();
-    }
-    // Snapshots keep coming after the stage is gone.
-    state.set(Some(snapshot(&deck("screen-unmount-after"), 1)));
-    sleep_ms(200).await;
-    assert!(!panicked(), "the transition loop of an unmounted screen panicked");
-}
-
-#[wasm_bindgen_test]
-async fn a_snapshot_arriving_while_the_screen_waits_for_a_frame_wins() {
-    watch_panics();
-    let deck = deck("frame-window");
-    // The font is loaded in advance, so the transition goes straight to the frame it waits for
-    // (16 ms).
-    fonts_loaded().await;
-    let state = RwSignal::new(None::<ScreenState>);
-    let parent = container();
-    let _mounted = leptos::mount::mount_to(parent.clone(), move || {
-        view! { <LayeredStage state=state /> }
-    });
-    sleep_ms(50).await;
-
-    state.set(Some(snapshot(&deck, 0)));
-    // Microtasks run first: the transition has drawn slide 0 into the hidden layer and waits.
-    sleep_ms(4).await;
-    state.set(Some(snapshot(&deck, 1)));
-    sleep_ms(200).await;
-
-    let shown = parent.query_selector("[data-transitions]").unwrap().expect("the screen layer");
-    assert_eq!(shown.get_attribute("data-slide-key").as_deref(), Some("v1"));
-    assert_eq!(
-        shown.get_attribute("data-transitions").as_deref(),
-        Some("1"),
-        "the superseded slide was shown before the newer one"
-    );
-    assert!(!panicked());
 }

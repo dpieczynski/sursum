@@ -29,8 +29,6 @@ pub struct Config {
     /// What kind of installation this is, so the remote offers only what makes sense: a device
     /// with a screen, or the desktop program's library without one (never from `config.toml`).
     pub installation: sursum_protocol::Installation,
-    /// Test-only: delay serving WebAssembly by this many milliseconds (`e2e-hooks` feature).
-    pub wasm_delay_ms: u64,
     /// The protocol version the WebSocket sessions speak: always `PROTOCOL_VERSION`, except in
     /// browser tests (`e2e-hooks` feature) that play a server from another release.
     pub protocol_version: u16,
@@ -79,7 +77,6 @@ impl Config {
             allow_public_clients: false,
             access: crate::auth::AccessMode::Pin,
             installation: sursum_protocol::Installation::Screen,
-            wasm_delay_ms: 0,
             protocol_version: sursum_protocol::PROTOCOL_VERSION,
             fresh_upload: crate::assets::FRESH_UPLOAD,
             display_power: DisplayPowerConfig::None,

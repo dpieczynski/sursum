@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Precompresses the embedded web apps with brotli and gzip, so the server can send a cheap
+//! Precompresses the embedded web app (the remote; the screen is native, ADR 0032) with brotli
+//! and gzip, so the server can send a cheap
 //! tablet the smaller copy without compressing anything while it runs (`src/precompressed.rs`).
 //!
 //! Each copy is named by the SHA-256 of the file it was made from (`<hex>.br`, `<hex>.gz`), so a
-//! copy can only ever answer for exactly that content: a debug server reads the apps from disk
+//! copy can only ever answer for exactly that content: a debug server reads the remote from disk
 //! while it runs and may meet a newer `trunk build` than the one compressed here; it then finds
-//! no copy and sends the file as it is. Files both apps share (`slide.css`, the font licence)
-//! are stored once.
+//! no copy and sends the file as it is. Identical files are stored once.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// The apps' build output, as `src/http.rs` embeds it.
-const APPS: [&str; 2] = ["../../apps/screen/dist", "../../apps/remote/dist"];
+/// The remote's build output, as `src/http.rs` embeds it.
+const APPS: [&str; 1] = ["../../apps/remote/dist"];
 
-/// A few files for the server's own tests (`tests/web`), compressed apart from the apps so the
+/// A few files for the server's own tests (`tests/web`), compressed apart from the remote so the
 /// shipped program does not carry them.
 const TEST_FILES: &str = "tests/web";
 
@@ -47,7 +47,7 @@ fn precompress(sources: &[&str], target: &Path) {
     let mut files = Vec::new();
     for source in sources {
         let source = Path::new(source);
-        // A missing directory (the apps not built yet) is watched through its parent, so the
+        // A missing directory (the remote not built yet) is watched through its parent, so the
         // first `trunk build` reruns this script.
         let watched = if source.exists() { source } else { source.parent().unwrap_or(source) };
         println!("cargo::rerun-if-changed={}", watched.display());
@@ -58,7 +58,7 @@ fn precompress(sources: &[&str], target: &Path) {
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| COMPRESSIBLE.contains(&extension))
     });
-    // By content: a file both apps carry is compressed once.
+    // By content: identical files are compressed once.
     let originals: BTreeMap<String, Vec<u8>> = files
         .iter()
         .map(|file| {
