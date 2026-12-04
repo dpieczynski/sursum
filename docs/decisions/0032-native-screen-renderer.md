@@ -115,7 +115,7 @@ jitter, so the screen guard's timing still holds) and draws each `ScreenState`.
   (aarch64 release) built with the server by `just cross-pi`.
 - The published WPE packages (the GitHub pre-release `wpewebkit-2.54.3-1-deb13sursum1`) are
   installed by `main` until this change is merged; after that nothing uses them and the release
-  can be deleted. The sources of what earlier releases shipped remain Debian's
+  can be deleted (deleted on 2026-12-04, with its tag). The sources of what earlier releases shipped remain Debian's
   (`docs/sources.md`).
 - A crash is back in well under a second (0.37 s measured) with black in between and the slide
   fading in from black, instead of 11–15 s of black or logo. systemd backs off a screen that keeps
