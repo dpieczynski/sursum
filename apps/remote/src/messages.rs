@@ -592,7 +592,9 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::Revoke => "Odłącz",
         Msg::NotPaired => "To urządzenie nie jest już połączone – wpisz PIN ponownie",
         Msg::Picture => "Obraz",
-        Msg::PictureFailed => "Nie udało się dodać obrazu (PNG, JPEG lub WebP, do 25 MB)",
+        Msg::PictureFailed => {
+            "Nie udało się dodać obrazu – przyjmowane są pliki PNG, JPEG lub WebP do 25 MB i zdjęcia do około 64 megapikseli (MP); większe trzeba najpierw zmniejszyć"
+        }
         Msg::Pause => "Przerwa",
         Msg::DisplayOn => "Włącz ekran",
         Msg::DisplayStandby => "Uśpij ekran",

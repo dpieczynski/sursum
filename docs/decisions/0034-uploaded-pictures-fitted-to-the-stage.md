@@ -38,25 +38,64 @@ The server fits a picture a remote uploads to the stage before it stores it
   and a phone's location does not travel on).
 - **Limits.** An upload is untrusted: a small file may claim a huge picture or metadata far larger
   than itself. Before any pixel is decoded, from the header:
-  - more than 40 megapixels (a 24 Mpx camera's photo fits, a phone's full-resolution 48 or 50 Mpx
-    mode does not) or a side longer than 16 384 pixels is refused (`AssetError::TooManyPixels`,
-    HTTP 413). The side limit matters because scaling costs memory by the source's width times
-    the new height (`imageops::resize` keeps that as 16-byte RGBA floats), and the new height is at
-    least a pixel: 64 million pixels in a row would take a gigabyte;
-  - the memory decoding, converting to 8 bits and scaling would take is estimated (the decoded
-    pixels; the decoder's own buffers: a JPEG's copy of the file and, progressive or not, 2 bytes a
-    coefficient of up to 4 full-resolution components; a WebP's working copies, an animation's
-    canvas, and in an extended WebP up to 384 MB of planes that image-webp sizes from a lossy
-    frame's own header before it checks that against the picture; the scaler's buffer) and a
-    picture that would need more than 512 MB is refused the same way. The Pi 5 has 4 GB, of which
-    the system, the server and the screen take about 400 MB. Every JPEG and PNG within the pixel and
-    side limits fits (a unit test checks the shapes at the limits); a WebP may be refused below
-    them: an extended lossy one (with transparency or metadata) from about 11 Mpx, an animated
-    one from about 6 Mpx (lossy) or 29 Mpx (lossless);
+  - more than 65 megapixels (a phone's full-resolution photo of 48, 50 or 64 Mpx fits, a 64 Mpx
+    sensor's being 9248×6936; its 108 or 200 Mpx mode does not) or a side longer than 16 384
+    pixels is refused (`AssetError::TooManyPixels`, HTTP 413). The side limit matters because
+    scaling costs memory by the source's width times the new height (`imageops::resize` keeps that
+    as 16-byte RGBA floats), and the new height is at least a pixel: 64 million pixels in a row
+    would take a gigabyte;
+  - the memory decoding, converting to 8 bits and scaling would take is estimated and a picture
+    that would need more than 512 MiB is refused the same way. The Pi 5 has 4 GB, of which the
+    system, the server and the screen take about 400 MB. The estimate counts the decoded pixels,
+    the scaler's buffer, and the decoder's own buffers:
+    - a JPEG: its copy of the file, and the coefficients unless the picture is decoded a row of
+      blocks at a time. That is the case for a baseline JPEG whose first scan holds every
+      component, what phones and cameras write; a progressive one, or a baseline one with a scan
+      per component, keeps every coefficient until its last scan, 2 bytes a sample (3 bytes a
+      pixel with halved chroma, 6 with full chroma, 8 for CMYK). The header tells them apart (the
+      frame's marker, SOF0/SOF1 or SOF2, and the first scan's component count), read marker by
+      marker as zune-jpeg reads it; a header that does not read cleanly (stray bytes, a second
+      frame, a marker without a length) counts as the costliest picture of its size;
+    - a WebP: lossy planes, sized from the frame's own header before image-webp checks that
+      against the picture, so in an extended WebP up to 384 MiB, the most a frame can claim, and
+      three times the file for the partitions read into memory; the lossless decoder's working
+      copy where it runs (lossless data, a lossy picture's alpha, an animation); an animation's
+      canvas.
+
+    So the pixel limit is what shows for a baseline JPEG and an 8-bit PNG of every shape (a 65 Mpx
+    JPEG of the stage's aspect, 25 MB, is estimated at 415 MB), and costlier pictures are refused
+    below it. For a 4:3 photo, the file 25 MB unless said, the most megapixels accepted
+    (a unit test checks these figures):
+
+    | Picture | Mpx |
+    |---|---|
+    | JPEG, baseline (any colour), or progressive with halved chroma | 65 |
+    | JPEG, progressive with full chroma / CMYK | 52 / 43 |
+    | PNG, 8-bit / 16-bit RGB / 16-bit RGBA | 65 / 55 / 41 |
+    | WebP, simple lossy | 65 |
+    | WebP, lossless, opaque / transparent | 62 / 55 |
+    | WebP, extended lossy (metadata), 25 MB / 4 MB file | 7 / 29 |
+    | WebP, extended lossy with transparency, 4 MB file | 9 |
+    | WebP, animated: lossy (4 MB file) / lossless | 5 / 29 |
+
   - header reading itself is bounded: the PNG decoder may allocate at most 16 MB for itself (a
     colour profile unpacking to more is dropped), and WebP metadata is read through image-webp
     directly with a memory limit of the file's own length, since `image`'s WebP decoder sets none
     and a 50-byte file could claim a 4 GB EXIF chunk.
+  - **Not bounded: a lossless WebP's Huffman tables.** image-webp 0.2.5 reads a lossless
+    picture's prefix codes in as many groups as its entropy image names, up to 65 536, five
+    Huffman tables each, and allocates every table (2 KB for its first level once its codes reach
+    10 bits, more for longer codes) before it decodes a pixel; its memory limit reaches only the
+    metadata chunks. A table takes a few dozen bits of the file, so a crafted lossless WebP of a
+    few megabytes can make it allocate over 600 MB (65 536 × 5 tables of 2 KB), above 1 GB with
+    long codes, whatever its size in pixels. The estimate cannot see this without decoding the
+    bitstream, and no cheap limit bounds it: refusing lossless WebPs by file size would refuse
+    ordinary ones and still leave a smaller file allocating hundreds of megabytes. One picture is
+    fitted at a time, so it happens once at a time; on the Pi 5 it most likely still fits in
+    memory, and if not, the kernel's out-of-memory killer ends the largest process, most likely
+    the server, which systemd restarts (`Restart=always`). The fix belongs upstream (counting the
+    tables against image-webp's memory limit); until then the claim above does not hold for this
+    case.
 
   One picture is handled at a time, from reading its header to encoding it, so two tablets
   uploading at once do not double the memory taken. An upload whose header cannot be read is
@@ -75,10 +114,14 @@ The server fits a picture a remote uploads to the stage before it stores it
   upload repeated after an upgrade may be stored a second time; nothing is lost, the clean-up of
   unused pictures (ADR 0018) removes the copy nobody uses.
 - Fitting a 12 Mpx JPEG takes about 0.17 s on a laptop (Intel Core Ultra 7 258V, release build);
-  on the Pi 5 it is not yet measured (⚠), nor is the screen's memory after a fitted picture. The
-  memory estimate is an upper bound: a 40 Mpx baseline JPEG, estimated at 480 MB, raised the
-  laptop test's peak RSS by 150 MB.
-- Pictures above 40 Mpx, and large extended or animated WebPs, cannot be uploaded; the remote
-  says only that the upload failed.
+  a 50 Mpx baseline JPEG (8160×6120, 8 MB) 0.69 s, the same picture progressive 1.0 s, a 64 Mpx
+  one (9248×6936) 0.75 s. On the Pi 5 it is not yet measured (⚠), nor is the screen's memory after
+  a fitted picture. The memory estimate stays above what is used: the three were estimated at
+  324, 342 and 386 MB, and the whole test process (file read, upload copy and all) peaked at 307,
+  320 and 368 MB.
+- Pictures above 65 Mpx, the costlier ones above their figures, and large extended or animated
+  WebPs cannot be uploaded. The remote cannot tell which limit refused a picture, so its one
+  message names both: files up to 25 MB and photos up to about 64 megapixels (MP, as phones'
+  camera settings name them), larger ones to be made smaller first.
 - image-webp is a direct dependency (the version `image` uses), for its memory limit.
 - A picture uploaded on a PC and on the Pi gets the same id only if both run the same build.

@@ -560,11 +560,13 @@ checklist in `android/README.md` has passed.
   12 Mpx photo (screen PSS 78 → 125 MB, a large JPEG slower to appear): `POST /api/assets`
   stores a picture larger than 1920×1080 or turned by its EXIF orientation upright and scaled to
   fit (Catmull-Rom; PNG for PNGs and transparency, else JPEG 90; an RGB or grey ICC profile kept,
-  EXIF dropped), at most 40 Mpx, 16 384 pixels a side and an estimated 512 MB to fit
-  (`TooManyPixels`, 413; header reading bounded too, WebP metadata within the file's length), one
+  EXIF dropped), at most 65 Mpx (a phone's 50 or 64 Mpx photo fits), 16 384 pixels a side and an
+  estimated 512 MiB to fit (a progressive JPEG pays for its coefficients, a 16-bit PNG or an
+  extended WebP is refused earlier; `TooManyPixels`, 413; header reading bounded too, WebP metadata
+  within the file's length; a crafted lossless WebP's Huffman tables are not bounded, upstream), one
   at a time; an animated WebP becomes its first frame; smaller upright pictures keep their bytes and id;
   `.sursum` and backup pictures stay byte-exact; the screen's own scaling stays as a safety net.
-  A 12 Mpx JPEG takes ≈ 0.17 s on a laptop. ⚠ Not yet measured on the Pi 5: the time to fit a
+  A 12 Mpx JPEG takes ≈ 0.17 s on a laptop, a 64 Mpx one ≈ 0.75 s. ⚠ Not yet measured on the Pi 5: the time to fit a
   12 Mpx photo and the screen's PSS after showing the fitted picture
 
 ## Later

@@ -29,11 +29,16 @@ use sursum_protocol::{SCENE_HEIGHT, SCENE_WIDTH};
 
 use super::{AssetError, Kind};
 
-/// Most pixels an uploaded picture may have (a 24 Mpx camera's photo and a 6000×6000 poster fit,
-/// a phone's full-resolution 48 or 50 Mpx mode does not). Checked from the header, before any
-/// pixel is decoded. It is what [`MAX_FIT_BYTES`] allows for the costliest JPEG and PNG (see
-/// `every_jpeg_and_png_within_the_limits_fits_the_memory_budget`); for WebP the estimate decides.
-pub const MAX_PIXELS: u64 = 40_000_000;
+mod jpeg_frame;
+
+/// Most pixels an uploaded picture may have: a phone's full-resolution photo (48, 50 or 64 Mpx;
+/// a 64 Mpx sensor's is 9248×6936) fits, its 108 or 200 Mpx mode does not. Checked from the
+/// header, before any pixel is decoded. [`MAX_FIT_BYTES`] allows this much for a baseline JPEG
+/// (what phones and cameras write) and an 8-bit PNG of every shape (see
+/// `every_baseline_jpeg_and_8_bit_png_within_the_limits_fits`); costlier pictures (a progressive
+/// JPEG with full chroma, a 16-bit PNG, an extended WebP) are refused below it by the estimate,
+/// [`peak_bytes`] (see `the_estimate_refuses_costlier_pictures_below_the_pixel_limit`).
+pub const MAX_PIXELS: u64 = 65_000_000;
 
 /// Longest side an uploaded picture may have, so a picture of few pixels cannot be absurdly thin
 /// (a PNG may claim 2³¹ pixels a side, a WebP canvas 2²⁴): scaling one costs memory by its longer
@@ -144,12 +149,11 @@ impl<'a> Source<'a> {
             Kind::Jpeg => {
                 let mut decoder = JpegDecoder::new(Cursor::new(bytes)).map_err(|error| refusal(&error))?;
                 decoder.set_limits(limits).map_err(|error| refusal(&error))?;
-                // The decoder copies the file. A progressive (or multi-scan) JPEG keeps every
-                // coefficient until its last scan: 2 bytes a sample, at most 4 components at full
-                // resolution.
-                let file = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                // The decoder copies the file, and unless the picture is a baseline one decoded a
+                // row at a time, keeps its every coefficient until the last scan.
+                let coefficients = jpeg_frame::coefficient_bytes(bytes, decoder.dimensions());
                 Source {
-                    decoding_overhead: file + 8 * pixels(decoder.dimensions()),
+                    decoding_overhead: file_bytes(bytes).saturating_add(coefficients),
                     decoder: Box::new(decoder),
                     animated: false,
                 }
@@ -166,23 +170,33 @@ impl<'a> Source<'a> {
 
 /// The most memory fitting the picture to `scaled` (its size before it is turned) takes at once,
 /// estimated from its header: the largest of its phases, each with [`MARGIN`].
+///
+/// For a 65 Mpx baseline JPEG of the stage's aspect (10749×6046, the costliest shape to scale) as
+/// large as an upload may be: decoding takes 195 MB of pixels and 26 MB of file, scaling the
+/// 195 MB and 186 MB of buffer (10749 × 1080 × 16 bytes); with the 34 MB margin, 415 MB of the
+/// 537 MB (512 MiB) allowed.
 fn peak_bytes(source: &Source<'_>, scaled: (u32, u32)) -> u64 {
     let (width, height) = source.decoder.dimensions();
     let channels = u64::from(source.decoder.color_type().channel_count());
     let decoded = source.decoder.total_bytes();
     let decoding = decoded.saturating_add(source.decoding_overhead);
     // Making a 16-bit PNG 8 bits per channel holds both copies.
-    let eight_bit = pixels((width, height)) * channels;
+    let eight_bit = pixels((width, height)).saturating_mul(channels);
     let converting = if eight_bit == decoded { 0 } else { decoded.saturating_add(eight_bit) };
     // `imageops::resize` first scales every column to the new height, into a buffer of 16 bytes a
     // pixel (RGBA, f32) the source's width wide; then every row. The new height is at least one
     // pixel, so a thin picture costs by its width ([`MAX_SIDE`]): 16384×1 takes 256 KB here.
-    let scaling = eight_bit + 16 * u64::from(width) * u64::from(scaled.1);
-    decoding.max(converting).max(scaling) + MARGIN
+    let column_buffer = (16 * u64::from(width)).saturating_mul(u64::from(scaled.1));
+    let scaling = eight_bit.saturating_add(column_buffer);
+    decoding.max(converting).max(scaling).saturating_add(MARGIN)
 }
 
 fn pixels((width, height): (u32, u32)) -> u64 {
     u64::from(width) * u64::from(height)
+}
+
+fn file_bytes(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).unwrap_or(u64::MAX)
 }
 
 /// A WebP decoder that reads no metadata chunk longer than the file. `image`'s own WebP decoder
@@ -194,25 +208,59 @@ impl<'a> WebpDecoder<'a> {
     fn open(bytes: &'a [u8]) -> ImageResult<Source<'a>> {
         let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(webp_error)?;
         decoder.set_memory_limit(bytes.len());
-        let pixels = pixels(decoder.dimensions());
-        let animated = decoder.is_animated();
-        // A simple lossy WebP's size is its frame's own; an extended one (`VP8X`, which
-        // image-webp reads first like this) may carry a frame claiming more.
-        let extended = bytes.get(12..16) == Some(b"VP8X".as_slice());
-        let lossy_planes = match (decoder.is_lossy(), extended) {
-            (false, _) => 0,
-            (true, false) => 2 * pixels,
-            (true, true) => WEBP_LOSSY_PLANES_MAX,
+        let layout = WebpLayout {
+            lossy: decoder.is_lossy(),
+            // An extended WebP (`VP8X`, which image-webp reads first like this): transparency,
+            // metadata or animation.
+            extended: bytes.get(12..16) == Some(b"VP8X".as_slice()),
+            alpha: decoder.has_alpha(),
+            animated: decoder.is_animated(),
         };
-        // A lossless picture (or alpha) decodes into a working copy, 4 bytes a pixel, plus its
-        // transforms; an animation composes its first frame (4 bytes a pixel) on a canvas (4 more).
-        let lossless = 5 * pixels;
-        let animation = if animated { 8 * pixels } else { 0 };
         Ok(Source {
+            decoding_overhead: layout.decoding_overhead(pixels(decoder.dimensions()), file_bytes(bytes)),
             decoder: Box::new(WebpDecoder(decoder)),
-            decoding_overhead: lossy_planes + lossless + animation,
-            animated,
+            animated: layout.animated,
         })
+    }
+}
+
+/// What a WebP's header says about how image-webp 0.2 decodes it, and so about the memory it takes.
+#[derive(Debug, Clone, Copy)]
+struct WebpLayout {
+    /// Lossy (VP8) data; for an animation, in any frame (the first frame may be either).
+    lossy: bool,
+    /// The extended format (`VP8X`), whose canvas size need not be its frame's.
+    extended: bool,
+    /// Transparency; in lossy data an alpha plane, which the lossless decoder decodes if compressed.
+    alpha: bool,
+    /// An animation, of which only the first frame is decoded.
+    animated: bool,
+}
+
+impl WebpLayout {
+    /// Bytes image-webp takes while it decodes a picture of `pixels` from a file of `file` bytes,
+    /// besides the pixels it returns.
+    fn decoding_overhead(self, pixels: u64, file: u64) -> u64 {
+        // Lossy data decodes into planes (1.5 bytes a pixel, padded to 16-pixel macroblocks: 2 at
+        // most but for a thin picture's padding, within the margin), sized from the frame's own
+        // header before image-webp compares that with the picture's: in an extended WebP, which may
+        // carry a frame claiming more, up to the most a frame can claim. Its partitions are read
+        // into memory and copied once more: three times the file at most (a vector grown while
+        // reading may hold up to twice what it read; a partition claiming more than the file holds
+        // is allocated zeroed and never touched, the read failing first).
+        let lossy = match (self.lossy, self.extended) {
+            (false, _) => 0,
+            (true, false) => pixels.saturating_mul(2).saturating_add(file.saturating_mul(3)),
+            (true, true) => WEBP_LOSSY_PLANES_MAX.saturating_add(file.saturating_mul(3)),
+        };
+        // The lossless decoder runs for lossless data and for a lossy picture's alpha (and for an
+        // animation, whose first frame may be either): a working copy of 4 bytes a pixel, plus its
+        // transforms and the alpha plane. Its Huffman tables are not bounded by the picture's size
+        // (ADR 0034).
+        let lossless = if !self.lossy || self.alpha || self.animated { pixels.saturating_mul(5) } else { 0 };
+        // An animation composes its first frame (4 bytes a pixel) on a canvas (4 more).
+        let animation = if self.animated { pixels.saturating_mul(8) } else { 0 };
+        lossy.saturating_add(lossless).saturating_add(animation)
     }
 }
 
@@ -480,14 +528,13 @@ mod tests {
         assert_eq!(scale(DynamicImage::new_luma16(4, 2), (4, 2)).color(), ColorType::L8, "only turned");
     }
 
-    /// The arithmetic behind [`MAX_PIXELS`] and [`MAX_SIDE`]: the costliest JPEG (a progressive
-    /// CMYK one as large as the upload limit) and the costliest PNG (16-bit RGBA) of every shape
-    /// within them stay within [`MAX_FIT_BYTES`], so for them the pixel limit is the one that
-    /// shows.
+    /// The arithmetic behind [`MAX_PIXELS`] and [`MAX_SIDE`]: a baseline JPEG as large as an
+    /// upload may be and an 8-bit RGBA PNG of every shape within them stay within
+    /// [`MAX_FIT_BYTES`], so for them the pixel limit is the one that shows.
     #[test]
-    fn every_jpeg_and_png_within_the_limits_fits_the_memory_budget() {
+    fn every_baseline_jpeg_and_8_bit_png_within_the_limits_fits() {
         let side = |pixels: u64, other: u32| u32::try_from(pixels / u64::from(other)).unwrap();
-        let mut shapes = vec![(MAX_SIDE, 1), (1, MAX_SIDE), (6324, 6324), (8433, 4743), (4743, 8433)];
+        let mut shapes = vec![(MAX_SIDE, 1), (1, MAX_SIDE), (8062, 8062), (10_749, 6046), (6046, 10_749)];
         shapes.extend([MAX_SIDE, 12_000, 9000].map(|width| (width, side(MAX_PIXELS, width))));
         shapes.extend([MAX_SIDE, 12_000, 9000].map(|height| (side(MAX_PIXELS, height), height)));
         for (width, height) in shapes {
@@ -496,13 +543,79 @@ mod tests {
             // As stored, and as stored turned by a quarter (scaled in its stored axes).
             let sideways = fit((height, width), stage);
             for scaled in [fit((width, height), stage), (sideways.1, sideways.0)] {
-                let jpeg_overhead = super::super::MAX_ASSET_BYTES as u64 + 8 * pixels((width, height));
-                let jpeg = budget(width, height, ColorType::Rgb8, jpeg_overhead, scaled);
-                let png = budget(width, height, ColorType::Rgba16, MAX_PNG_DECODER_BYTES, scaled);
+                let jpeg = budget(width, height, ColorType::Rgb8, UPLOAD_LIMIT, scaled);
+                let png = budget(width, height, ColorType::Rgba8, MAX_PNG_DECODER_BYTES, scaled);
                 assert!(jpeg <= MAX_FIT_BYTES, "JPEG {width}×{height}: {jpeg}");
                 assert!(png <= MAX_FIT_BYTES, "PNG {width}×{height}: {png}");
             }
         }
+    }
+
+    /// The largest file an upload may be.
+    const UPLOAD_LIMIT: u64 = super::super::MAX_ASSET_BYTES as u64;
+
+    /// What the estimate allows of costlier pictures, in whole megapixels of a 4:3 picture (a
+    /// phone's photo), the file as large as an upload may be unless said: the figures in ADR 0034.
+    #[test]
+    fn the_estimate_refuses_costlier_pictures_below_the_pixel_limit() {
+        let jpeg = |code, sampling: &'static [u8], first_scan| {
+            most_megapixels(ColorType::Rgb8, move |size| {
+                let sides = (u16::try_from(size.0).unwrap(), u16::try_from(size.1).unwrap());
+                let header = jpeg_frame::tests::header(code, sides, sampling, first_scan);
+                UPLOAD_LIMIT + jpeg_frame::coefficient_bytes(&header, size)
+            })
+        };
+        let halved = &[0x22, 0x11, 0x11];
+        assert_eq!(jpeg(0xc0, halved, 3), 65, "baseline");
+        assert_eq!(jpeg(0xc0, &[0x11; 4], 4), 65, "baseline CMYK");
+        assert_eq!(jpeg(0xc2, halved, 1), 65, "progressive");
+        assert_eq!(jpeg(0xc2, &[0x11; 3], 1), 52, "progressive, full chroma");
+        assert_eq!(jpeg(0xc2, &[0x11; 4], 1), 43, "progressive CMYK");
+
+        let png = |color| most_megapixels(color, |_| MAX_PNG_DECODER_BYTES);
+        assert_eq!(png(ColorType::Rgba8), 65);
+        assert_eq!(png(ColorType::Rgb16), 55);
+        assert_eq!(png(ColorType::Rgba16), 41);
+
+        let webp = |layout: WebpLayout, file| {
+            let color = if layout.alpha { ColorType::Rgba8 } else { ColorType::Rgb8 };
+            most_megapixels(color, move |size| layout.decoding_overhead(pixels(size), file))
+        };
+        let layout = |lossy, extended, alpha, animated| WebpLayout { lossy, extended, alpha, animated };
+        let small = 4 * 1024 * 1024;
+        assert_eq!(webp(layout(true, false, false, false), UPLOAD_LIMIT), 65, "lossy");
+        assert_eq!(webp(layout(false, false, false, false), UPLOAD_LIMIT), 62, "lossless");
+        assert_eq!(webp(layout(false, false, true, false), UPLOAD_LIMIT), 55, "lossless, transparent");
+        assert_eq!(webp(layout(true, true, false, false), UPLOAD_LIMIT), 7, "lossy extended");
+        assert_eq!(webp(layout(true, true, false, false), small), 29, "lossy extended, 4 MB");
+        assert_eq!(webp(layout(true, true, true, false), small), 9, "lossy transparent, 4 MB");
+        assert_eq!(webp(layout(true, true, true, true), small), 5, "lossy animation, 4 MB");
+        assert_eq!(webp(layout(false, true, true, true), UPLOAD_LIMIT), 29, "lossless animation");
+    }
+
+    /// The most whole megapixels, up to the pixel limit, of a 4:3 picture of this colour that the
+    /// estimate lets be fitted, its decoder taking `overhead` for a picture of a size.
+    fn most_megapixels(color: ColorType, overhead: impl Fn((u32, u32)) -> u64) -> u64 {
+        (1..=MAX_PIXELS / 1_000_000)
+            .take_while(|megapixels| {
+                let pixels = megapixels * 1_000_000;
+                let width = (pixels * 4 / 3).isqrt();
+                let size = (u32::try_from(width).unwrap(), u32::try_from(pixels / width).unwrap());
+                let scaled = fit(size, (SCENE_WIDTH, SCENE_HEIGHT));
+                budget(size.0, size.1, color, overhead(size), scaled) <= MAX_FIT_BYTES
+            })
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// A phone's full-resolution photo passes the estimate as a baseline JPEG, and its pixels are
+    /// decoded (here they are missing); as a progressive CMYK JPEG it is refused by its header.
+    #[test]
+    fn a_50_mpx_baseline_jpeg_passes_the_estimate_and_a_costlier_one_does_not() {
+        let baseline = jpeg_frame::tests::header(0xc0, (8160, 6120), &[0x22, 0x11, 0x11], 3);
+        assert_eq!(to_stage(&baseline, Kind::Jpeg), Err(AssetError::UnsupportedType));
+        let progressive = jpeg_frame::tests::header(0xc2, (8160, 6120), &[0x11; 4], 1);
+        assert_eq!(to_stage(&progressive, Kind::Jpeg), Err(AssetError::TooManyPixels));
     }
 
     /// [`peak_bytes`] of a picture of this size, colour and overhead.

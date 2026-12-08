@@ -488,10 +488,9 @@ mod tests {
         let upright = stored(dir.path(), &id).into_rgb8();
         assert_eq!(upright.dimensions(), (32, 64));
         assert!(upright.get_pixel(16, 8).0[0] > 200, "red on top: {:?}", upright.get_pixel(16, 8));
-        assert_eq!(
-            stored_decoder(dir.path(), &id).orientation().unwrap(),
-            image::metadata::Orientation::NoTransforms
-        );
+        let mut decoder = stored_decoder(dir.path(), &id);
+        assert_eq!(decoder.exif_metadata().unwrap(), None);
+        assert_eq!(decoder.orientation().unwrap(), image::metadata::Orientation::NoTransforms);
 
         // A large sideways photo: fitted to the stage as it stands upright.
         let photo = fixtures::jpeg(4000, 3000, [200, 200, 200], Some(6));
@@ -540,7 +539,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let uploads = RecentUploads::new(FRESH_UPLOAD);
         // 64 million pixels in a row would take a gigabyte to scale, a few in a column too.
-        for (width, height) in [(64_000_000, 1), (MAX_SIDE + 1, 1), (1, MAX_SIDE + 1), (MAX_SIDE, 2442)] {
+        for (width, height) in [(64_000_000, 1), (MAX_SIDE + 1, 1), (1, MAX_SIDE + 1), (MAX_SIDE, 3968)] {
             let claim = fixtures::png_claiming(width, height);
             assert_eq!(
                 receive(dir.path(), &claim, &uploads),
@@ -549,7 +548,7 @@ mod tests {
             );
         }
         // Within the limits the header passes; its (missing) pixels then do not.
-        let claim = fixtures::png_claiming(MAX_SIDE, 2441);
+        let claim = fixtures::png_claiming(MAX_SIDE, 3967);
         assert_eq!(receive(dir.path(), &claim, &uploads), Err(AssetError::UnsupportedType));
 
         // An animated WebP of 36 Mpx: within the pixel limit, but its canvas and frame buffers
