@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use sursum_protocol::AssetId;
 
-pub use fit::MAX_PIXELS;
+pub use fit::{MAX_PIXELS, MAX_SIDE};
 
 /// Largest accepted picture. Posters are photos or exported slides; this is plenty for 1080p.
 pub const MAX_ASSET_BYTES: usize = 25 * 1024 * 1024;
@@ -37,7 +37,10 @@ pub enum AssetError {
     UnsupportedType,
     #[error("the picture is larger than {} MB", MAX_ASSET_BYTES / 1024 / 1024)]
     TooLarge,
-    #[error("the picture has more than {} megapixels", MAX_PIXELS / 1_000_000)]
+    #[error(
+        "the picture is too large to fit to the stage (at most {} megapixels and {MAX_SIDE} pixels a side)",
+        MAX_PIXELS / 1_000_000
+    )]
     TooManyPixels,
     #[error("no room for more pictures ({} GB in use)", MAX_TOTAL_BYTES / 1024 / 1024 / 1024)]
     Full,
@@ -292,6 +295,7 @@ pub fn exists(data_dir: &Path, id: &AssetId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageDecoder as _;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture";
 
@@ -387,6 +391,13 @@ mod tests {
         image::load_from_memory(&std::fs::read(path).unwrap()).unwrap()
     }
 
+    /// A decoder of the stored picture of an upload, to read its metadata.
+    fn stored_decoder(dir: &Path, id: &AssetId) -> impl image::ImageDecoder {
+        let (path, _) = locate(dir, id.as_str()).unwrap();
+        let reader = image::ImageReader::new(std::io::Cursor::new(std::fs::read(path).unwrap()));
+        reader.with_guessed_format().unwrap().into_decoder().unwrap()
+    }
+
     #[test]
     fn a_picture_larger_than_the_stage_is_fitted_with_its_aspect() {
         let dir = tempfile::tempdir().unwrap();
@@ -465,10 +476,111 @@ mod tests {
         let [red, _, blue] = upright.get_pixel(16, 56).0;
         assert!(red < 50 && blue > 200, "blue below: {:?}", upright.get_pixel(16, 56));
 
+        // The pixels are turned, so the tag is gone: a viewer that honours it must not turn
+        // them again.
+        let mut decoder = stored_decoder(dir.path(), &id);
+        assert_eq!(decoder.exif_metadata().unwrap(), None);
+        assert_eq!(decoder.orientation().unwrap(), image::metadata::Orientation::NoTransforms);
+
+        // A WebP's orientation too (its metadata is read within the file's own length).
+        let small = fixtures::encode(sideways, image::ImageFormat::WebP, None, Some(6));
+        let id = receive(dir.path(), &small, &uploads).unwrap();
+        let upright = stored(dir.path(), &id).into_rgb8();
+        assert_eq!(upright.dimensions(), (32, 64));
+        assert!(upright.get_pixel(16, 8).0[0] > 200, "red on top: {:?}", upright.get_pixel(16, 8));
+        assert_eq!(
+            stored_decoder(dir.path(), &id).orientation().unwrap(),
+            image::metadata::Orientation::NoTransforms
+        );
+
         // A large sideways photo: fitted to the stage as it stands upright.
         let photo = fixtures::jpeg(4000, 3000, [200, 200, 200], Some(6));
         let id = receive(dir.path(), &photo, &uploads).unwrap();
         assert_eq!(stored(dir.path(), &id).into_rgb8().dimensions(), (810, 1080));
+    }
+
+    /// A colour profile goes with the fitted picture when it describes its pixels and is of a sane
+    /// size; otherwise it is left out, and the picture is still stored.
+    #[test]
+    fn a_colour_profile_travels_with_the_fitted_picture_if_it_fits() {
+        use image::ImageFormat::{Jpeg, Png, WebP};
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
+        let photo = || image::RgbImage::from_pixel(2500, 1500, image::Rgb([90, 60, 30]));
+        let rgb = fixtures::icc_profile(b"RGB ", 3000);
+        let grey = fixtures::icc_profile(b"GRAY", 600);
+        let cases = [
+            (fixtures::encode(photo(), Jpeg, Some(rgb.clone()), None), Some(&rgb)),
+            (fixtures::encode(photo(), WebP, Some(rgb.clone()), None), Some(&rgb)),
+            // A 16-bit grey PNG stays grey (8-bit), so its grey profile still fits.
+            (
+                fixtures::encode(image::DynamicImage::new_luma16(3000, 1000), Png, Some(grey.clone()), None),
+                Some(&grey),
+            ),
+            (fixtures::encode(photo(), Jpeg, Some(grey.clone()), None), None),
+            (fixtures::encode(photo(), Jpeg, Some(fixtures::icc_profile(b"RGB ", 100)), None), None),
+            (
+                fixtures::encode(photo(), Jpeg, Some(fixtures::icc_profile(b"RGB ", 1024 * 1024 + 1)), None),
+                None,
+            ),
+        ];
+        for (number, (upload, kept)) in cases.into_iter().enumerate() {
+            let id =
+                receive(dir.path(), &upload, &uploads).unwrap_or_else(|error| panic!("{number}: {error}"));
+            let mut decoder = stored_decoder(dir.path(), &id);
+            assert!(decoder.dimensions().0 <= 1920 && decoder.dimensions().1 <= 1080, "{number}: fitted");
+            assert_eq!(decoder.icc_profile().unwrap().as_ref(), kept, "case {number}");
+        }
+    }
+
+    /// The header alone refuses these, before a pixel is decoded or a buffer allocated: too many
+    /// pixels, a side too long, or more memory than fitting may take.
+    #[test]
+    fn a_picture_too_large_by_its_header_is_refused_before_it_is_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
+        // 64 million pixels in a row would take a gigabyte to scale, a few in a column too.
+        for (width, height) in [(64_000_000, 1), (MAX_SIDE + 1, 1), (1, MAX_SIDE + 1), (MAX_SIDE, 2442)] {
+            let claim = fixtures::png_claiming(width, height);
+            assert_eq!(
+                receive(dir.path(), &claim, &uploads),
+                Err(AssetError::TooManyPixels),
+                "{width}×{height}"
+            );
+        }
+        // Within the limits the header passes; its (missing) pixels then do not.
+        let claim = fixtures::png_claiming(MAX_SIDE, 2441);
+        assert_eq!(receive(dir.path(), &claim, &uploads), Err(AssetError::UnsupportedType));
+
+        // An animated WebP of 36 Mpx: within the pixel limit, but its canvas and frame buffers
+        // would take more memory than fitting may.
+        let frame = image::RgbaImage::from_pixel(64, 32, image::Rgba([0, 0, 255, 255]));
+        let animation = fixtures::animated_webp(&frame, (6000, 6000));
+        assert_eq!(receive(dir.path(), &animation, &uploads), Err(AssetError::TooManyPixels));
+        assert!(list(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_picture_as_thin_as_allowed_is_fitted_to_a_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
+        let line = fixtures::png(MAX_SIDE, 2, [10, 200, 30, 255]);
+        let id = receive(dir.path(), &line, &uploads).unwrap();
+        assert_eq!(stored(dir.path(), &id).into_rgba8().dimensions(), (1920, 1));
+    }
+
+    /// The screen draws an animation's first frame; the remote's preview shows the stored picture,
+    /// so it is stored as that frame, however small.
+    #[test]
+    fn of_an_animated_webp_the_first_frame_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let uploads = RecentUploads::new(FRESH_UPLOAD);
+        let frame =
+            image::RgbaImage::from_fn(64, 32, |x, _| image::Rgba([u8::try_from(x * 4).unwrap(), 0, 0, 255]));
+        let animation = fixtures::animated_webp(&frame, (64, 32));
+        let id = receive(dir.path(), &animation, &uploads).unwrap();
+        assert!(id.as_str().ends_with(".png"), "{id}");
+        assert_eq!(stored(dir.path(), &id).into_rgba8(), frame);
     }
 
     #[test]
@@ -513,14 +625,69 @@ mod tests {
 /// Synthetic pictures for the tests (fixtures rule: generated, nothing real).
 #[cfg(test)]
 mod fixtures {
-    use image::ImageEncoder as _;
+    use image::{DynamicImage, ImageEncoder, ImageFormat};
+
+    /// The picture in this format (WebP: lossless, the only kind the `image` crate writes), with
+    /// a colour profile and an EXIF orientation (1–8) if given.
+    pub fn encode(
+        picture: impl Into<DynamicImage>,
+        format: ImageFormat,
+        icc_profile: Option<Vec<u8>>,
+        orientation: Option<u16>,
+    ) -> Vec<u8> {
+        fn write(
+            picture: &DynamicImage,
+            mut encoder: impl ImageEncoder,
+            icc: Option<Vec<u8>>,
+            exif: Option<Vec<u8>>,
+        ) {
+            if let Some(icc) = icc {
+                encoder.set_icc_profile(icc).unwrap();
+            }
+            if let Some(exif) = exif {
+                encoder.set_exif_metadata(exif).unwrap();
+            }
+            picture.write_with_encoder(encoder).unwrap();
+        }
+        let picture = picture.into();
+        let exif = orientation.map(exif);
+        let mut bytes = Vec::new();
+        match format {
+            ImageFormat::Png => {
+                write(&picture, image::codecs::png::PngEncoder::new(&mut bytes), icc_profile, exif);
+            }
+            ImageFormat::Jpeg => {
+                let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95);
+                write(&picture, encoder, icc_profile, exif);
+            }
+            ImageFormat::WebP => {
+                let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+                write(&picture, encoder, icc_profile, exif);
+            }
+            format => unreachable!("{format:?}"),
+        }
+        bytes
+    }
+
+    /// EXIF holding only an orientation: a big-endian TIFF header and one IFD entry, 0x0112
+    /// (Orientation), SHORT, 1 value.
+    fn exif(orientation: u16) -> Vec<u8> {
+        let mut exif = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+        exif.extend_from_slice(&orientation.to_be_bytes());
+        exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        exif
+    }
+
+    /// A synthetic colour profile of `len` bytes for this colour space ("RGB ", "GRAY"): only its
+    /// header's colour space field is filled in, which is all the server reads.
+    pub fn icc_profile(space: &[u8; 4], len: usize) -> Vec<u8> {
+        let mut profile: Vec<u8> = (0..len).map(|at| (at % 251) as u8).collect();
+        profile[16..20].copy_from_slice(space);
+        profile
+    }
 
     pub fn encode_png(picture: &image::RgbaImage) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        image::codecs::png::PngEncoder::new(&mut bytes)
-            .write_image(picture.as_raw(), picture.width(), picture.height(), image::ExtendedColorType::Rgba8)
-            .unwrap();
-        bytes
+        encode(picture.clone(), ImageFormat::Png, None, None)
     }
 
     pub fn png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
@@ -529,33 +696,54 @@ mod fixtures {
 
     /// A JPEG, with an EXIF orientation tag (1–8) if given.
     pub fn encode_jpeg(picture: &image::RgbImage, orientation: Option<u16>) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 95);
-        if let Some(orientation) = orientation {
-            // A big-endian TIFF header and one IFD entry: 0x0112 (Orientation), SHORT, 1 value.
-            let mut exif = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
-            exif.extend_from_slice(&orientation.to_be_bytes());
-            exif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-            encoder.set_exif_metadata(exif).unwrap();
-        }
-        encoder
-            .write_image(picture.as_raw(), picture.width(), picture.height(), image::ExtendedColorType::Rgb8)
-            .unwrap();
-        bytes
+        encode(picture.clone(), ImageFormat::Jpeg, None, orientation)
     }
 
     pub fn jpeg(width: u32, height: u32, rgb: [u8; 3], orientation: Option<u16>) -> Vec<u8> {
         encode_jpeg(&image::RgbImage::from_pixel(width, height, image::Rgb(rgb)), orientation)
     }
 
-    /// A lossless WebP (the only kind the `image` crate writes), with an alpha channel only if
-    /// the picture has one.
-    pub fn webp(picture: impl Into<image::DynamicImage>) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        picture
-            .into()
-            .write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(&mut bytes))
-            .unwrap();
-        bytes
+    /// A lossless WebP, with an alpha channel only if the picture has one.
+    pub fn webp(picture: impl Into<DynamicImage>) -> Vec<u8> {
+        encode(picture, ImageFormat::WebP, None, None)
+    }
+
+    /// A PNG chunk with its length and checksum.
+    fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        let len = u32::try_from(data.len()).unwrap().to_be_bytes();
+        [len.as_slice(), kind, data, &crc.sum().to_be_bytes()].concat()
+    }
+
+    /// A PNG whose header claims this size (8-bit RGB), with a few bytes of pixel data.
+    pub fn png_claiming(width: u32, height: u32) -> Vec<u8> {
+        let header = [width.to_be_bytes().as_slice(), &height.to_be_bytes(), &[8, 2, 0, 0, 0]].concat();
+        let pixels = [0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+        let chunks = [png_chunk(b"IHDR", &header), png_chunk(b"IDAT", &pixels), png_chunk(b"IEND", &[])];
+        [b"\x89PNG\r\n\x1a\n".as_slice(), &chunks.concat()].concat()
+    }
+
+    /// A RIFF chunk, padded to an even length.
+    fn riff_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(data.len()).unwrap().to_le_bytes();
+        let padding: &[u8] = if data.len() % 2 == 1 { &[0] } else { &[] };
+        [kind.as_slice(), &len, data, padding].concat()
+    }
+
+    /// An animated WebP of one lossless frame, at the top left of a transparent canvas of `canvas`.
+    pub fn animated_webp(frame: &image::RgbaImage, canvas: (u32, u32)) -> Vec<u8> {
+        let still = webp(frame.clone());
+        assert_eq!(&still[12..16], b"VP8L", "a simple lossless WebP");
+        let three = |value: u32| value.to_le_bytes()[..3].to_vec();
+        // Position, size, 100 ms, no blending, then the frame's own bitstream chunk.
+        let position = [three(0), three(0), three(frame.width() - 1), three(frame.height() - 1)];
+        let anmf = [position.concat(), three(100), vec![0b10], still[12..].to_vec()].concat();
+        // Alpha and animation; the canvas size.
+        let vp8x = [vec![0x10 | 0x02, 0, 0, 0], three(canvas.0 - 1), three(canvas.1 - 1)].concat();
+        let chunks = [riff_chunk(b"VP8X", &vp8x), riff_chunk(b"ANIM", &[0; 6]), riff_chunk(b"ANMF", &anmf)];
+        let body = [b"WEBP".as_slice(), &chunks.concat()].concat();
+        [b"RIFF".as_slice(), &u32::try_from(body.len()).unwrap().to_le_bytes(), &body].concat()
     }
 }

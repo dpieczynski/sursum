@@ -28,11 +28,13 @@ fn png(text: &str) -> Vec<u8> {
     [b"\x89PNG\r\n\x1a\n".as_slice(), text.as_bytes()].concat()
 }
 
-/// A picture the server can read (uploads are decoded), one pixel per letter of `text`.
+/// A picture the server can read (uploads are decoded), one grey pixel per byte of `text`, so
+/// different texts give different pictures.
 fn real_png(text: &str) -> Vec<u8> {
     let width = u32::try_from(text.len()).unwrap();
+    let pixels = image::GrayImage::from_raw(width, 1, text.as_bytes().to_vec()).unwrap();
     let mut bytes = std::io::Cursor::new(Vec::new());
-    image::RgbImage::new(width, 1).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    pixels.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
     bytes.into_inner()
 }
 

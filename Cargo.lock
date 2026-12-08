@@ -4837,6 +4837,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "image",
+ "image-webp",
  "mime_guess",
  "proptest",
  "rusqlite",

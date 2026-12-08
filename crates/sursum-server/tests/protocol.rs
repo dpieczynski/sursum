@@ -507,6 +507,10 @@ async fn editor_creates_edits_detects_conflicts_and_validates() {
 }
 
 async fn http_post_bytes(server: &RunningServer, path: &str, body: &[u8]) -> String {
+    http_post_bytes_with_status(server, path, body).await.1
+}
+
+async fn http_post_bytes_with_status(server: &RunningServer, path: &str, body: &[u8]) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = TcpStream::connect(server.addr).await.unwrap();
     let head = format!(
@@ -517,7 +521,9 @@ async fn http_post_bytes(server: &RunningServer, path: &str, body: &[u8]) -> Str
     stream.write_all(body).await.unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).await.unwrap();
-    response.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default()
+    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).unwrap_or(0);
+    let body = response.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default();
+    (status, body)
 }
 
 #[tokio::test]
@@ -1236,14 +1242,18 @@ async fn uploaded_pictures_and_pauses_become_set_items_and_reach_the_screen() {
     let server = start(dir.path(), "boot-1").await;
     let png = &synthetic_png(b"synthetic picture bytes");
     let id: AssetId = serde_json::from_str(&http_post_bytes(&server, "/api/assets", png).await).unwrap();
-    assert!(http_post_bytes(&server, "/api/assets", b"GIF89a").await.contains("not a PNG"));
+    let (status, why) = http_post_bytes_with_status(&server, "/api/assets", b"GIF89a").await;
+    assert_eq!(status, 415, "{why}");
+    assert!(why.contains("not a PNG"), "{why}");
     // A small JPEG whose header claims 30000×30000 pixels is refused before it is decoded.
     let mut bomb = std::io::Cursor::new(Vec::new());
     image::RgbImage::new(16, 16).write_to(&mut bomb, image::ImageFormat::Jpeg).unwrap();
     let mut bomb = bomb.into_inner();
     let frame = bomb.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
     bomb[frame + 5..frame + 9].copy_from_slice(&[0x75, 0x30, 0x75, 0x30]);
-    assert!(http_post_bytes(&server, "/api/assets", &bomb).await.contains("megapixels"));
+    let (status, why) = http_post_bytes_with_status(&server, "/api/assets", &bomb).await;
+    assert_eq!(status, 413, "{why}");
+    assert!(why.contains("megapixels"), "{why}");
 
     let mut remote = connect(&server, Role::Remote, "organist").await;
     let mut screen = connect(&server, Role::Screen, "screen").await;

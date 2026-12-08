@@ -88,6 +88,8 @@ futures-util = "0.3.34"
 cec_linux = "0.2.2"
 thirtyfour = "0.38.3"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+# The WebP decoder `image` uses, used directly for its memory limit (ADR 0034).
+image-webp = "0.2.5"
 wasm-bindgen-test = "0.3.80"
 
 [workspace.lints.rust]
