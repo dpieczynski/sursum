@@ -225,7 +225,7 @@ impl Frame {
     /// hold this one with all the frame's components while naming more itself.) A scan header is 8
     /// to 14 bytes long, always even, so a shorter one ending here starts 2, 4 or 6 bytes after
     /// this one's 0xFF: at this one's length's high byte (0 here), its component count (1 to 4) or
-    /// its first or second component's table byte (at most 0x33). None is the 0xFF a marker starts
+    /// its first component's table byte (at most 0x33). None is the 0xFF a marker starts
     /// with, so no such header exists.
     fn scan_components(&self, segment: &[u8]) -> Option<u8> {
         let (&count, rest) = segment.split_first()?;
@@ -578,7 +578,7 @@ pub(super) mod tests {
         let scan = |bytes: &[u8]| frame.scan_components(bytes);
         assert_eq!(scan(&[3, 1, 0x00, 2, 0x11, 3, 0x33, 0, 63, 0]), Some(3));
         assert_eq!(scan(&[1, 2, 0x01, 1, 2, 0xdd]), Some(1), "progressive, within the ranges");
-        let refused: [(&str, &[u8]); 10] = [
+        let refused: [(&str, &[u8]); 11] = [
             ("no component", &[0, 0, 63, 0]),
             ("five components", &[5, 1, 0, 2, 0, 3, 0, 1, 0, 2, 0, 0, 63, 0]),
             ("cut short", &[2, 1, 0, 2, 0, 0, 63]),
@@ -586,6 +586,7 @@ pub(super) mod tests {
             ("AC table 4", &[1, 1, 0x04, 0, 63, 0]),
             ("named twice", &[2, 1, 0, 1, 0, 0, 63, 0]),
             ("not in the frame", &[1, 4, 0, 0, 63, 0]),
+            ("spectral start 64", &[1, 1, 0, 64, 63, 0]),
             ("spectral end 64", &[1, 1, 0, 0, 64, 0]),
             ("approximation high 14", &[1, 1, 0, 0, 63, 0xe0]),
             ("approximation low 14", &[1, 1, 0, 0, 63, 0x0e]),
