@@ -90,6 +90,8 @@ thirtyfour = "0.38.3"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # The WebP decoder `image` uses, used directly for its memory limit (ADR 0034).
 image-webp = "0.2.5"
+# The JPEG decoder `image` uses, used directly to read a header as it reads it (ADR 0034).
+zune-jpeg = "0.5.15"
 wasm-bindgen-test = "0.3.80"
 
 [workspace.lints.rust]

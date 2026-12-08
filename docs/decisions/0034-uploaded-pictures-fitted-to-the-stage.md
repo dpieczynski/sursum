@@ -53,9 +53,18 @@ The server fits a picture a remote uploads to the stage before it stores it
       component, what phones and cameras write; a progressive one, or a baseline one with a scan
       per component, keeps every coefficient until its last scan, 2 bytes a sample (3 bytes a
       pixel with halved chroma, 6 with full chroma, 8 for CMYK). The header tells them apart (the
-      frame's marker, SOF0/SOF1 or SOF2, and the first scan's component count), read marker by
-      marker as zune-jpeg reads it; a header that does not read cleanly (stray bytes, a second
-      frame, a marker without a length) counts as the costliest picture of its size;
+      frame's marker, SOF0/SOF1 or SOF2, and the first scan's component count). zune-jpeg does
+      not expose the sampling factors or the first scan's component count, so our own reader
+      walks the header marker by marker for them; a header it does not read cleanly (stray
+      bytes, a second frame, a marker without a length, an APP0 segment of 4 bytes, of which
+      zune-jpeg 0.5.15 reads 5) counts as the costliest picture of its size. Because a reader of
+      our own can still differ from the decoder, and a crafted file could show it a cheap decoy
+      frame that the decoder skips, it is trusted only where it agrees with zune-jpeg's own
+      header parse (run with the options `image` uses). That parse must end exactly where our
+      reader's first scan header ends: it succeeds on the file cut there and fails on the file
+      cut one byte shorter. It must also report the same kind of frame, size, component count
+      and largest sampling factors. Any disagreement, or any error, counts as the costliest
+      picture;
     - a WebP: lossy planes, sized from the frame's own header before image-webp checks that
       against the picture, so in an extended WebP up to 384 MiB, the most a frame can claim, and
       three times the file for the partitions read into memory; the lossless decoder's working

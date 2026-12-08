@@ -618,6 +618,16 @@ mod tests {
         assert_eq!(to_stage(&progressive, Kind::Jpeg), Err(AssetError::TooManyPixels));
     }
 
+    /// A file whose header this crate's reader and the decoder read differently (a decoy
+    /// baseline frame in front of a 50 Mpx progressive CMYK one, see
+    /// `jpeg_frame::tests::decoy_behind_app0`) is estimated as the costliest picture, and refused.
+    #[test]
+    fn a_decoy_jpeg_frame_does_not_let_a_costly_picture_through() {
+        let decoy = jpeg_frame::tests::decoy_behind_app0();
+        assert_eq!(JpegDecoder::new(Cursor::new(&decoy)).unwrap().dimensions(), (8160, 6120));
+        assert_eq!(to_stage(&decoy, Kind::Jpeg), Err(AssetError::TooManyPixels));
+    }
+
     /// [`peak_bytes`] of a picture of this size, colour and overhead.
     fn budget(width: u32, height: u32, color: ColorType, decoding_overhead: u64, scaled: (u32, u32)) -> u64 {
         let source = Source {

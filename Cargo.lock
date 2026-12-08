@@ -4858,6 +4858,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zip",
+ "zune-jpeg",
 ]
 
 [[package]]
