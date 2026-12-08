@@ -278,10 +278,19 @@ async fn screen_state_with(
     }
 }
 
-/// Uploads a synthetic PNG (the body follows the PNG signature) and returns its id.
+/// A small synthetic PNG the server can read (uploads are decoded): one grey pixel per byte of
+/// `body`, so different bodies give different pictures.
+fn synthetic_png(body: &[u8]) -> Vec<u8> {
+    let width = u32::try_from(body.len()).unwrap();
+    let picture = image::GrayImage::from_raw(width, 1, body.to_vec()).unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// Uploads a synthetic PNG (see [`synthetic_png`]) and returns its id.
 async fn upload_picture(server: &RunningServer, body: &[u8]) -> sursum_protocol::AssetId {
-    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), body].concat();
-    serde_json::from_str(&http_post_bytes(server, "/api/assets", &png).await).unwrap()
+    serde_json::from_str(&http_post_bytes(server, "/api/assets", &synthetic_png(body)).await).unwrap()
 }
 
 #[tokio::test]
@@ -498,6 +507,10 @@ async fn editor_creates_edits_detects_conflicts_and_validates() {
 }
 
 async fn http_post_bytes(server: &RunningServer, path: &str, body: &[u8]) -> String {
+    http_post_bytes_with_status(server, path, body).await.1
+}
+
+async fn http_post_bytes_with_status(server: &RunningServer, path: &str, body: &[u8]) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = TcpStream::connect(server.addr).await.unwrap();
     let head = format!(
@@ -508,7 +521,9 @@ async fn http_post_bytes(server: &RunningServer, path: &str, body: &[u8]) -> Str
     stream.write_all(body).await.unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).await.unwrap();
-    response.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default()
+    let status = response.split(' ').nth(1).and_then(|code| code.parse().ok()).unwrap_or(0);
+    let body = response.split_once("\r\n\r\n").map(|(_, body)| body.to_owned()).unwrap_or_default();
+    (status, body)
 }
 
 #[tokio::test]
@@ -925,7 +940,7 @@ async fn pictures_of_sets_travel_in_the_library_file() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let tulce = start(dir_a.path(), "boot-1").await;
     let gowarzewo = start(dir_b.path(), "boot-1").await;
-    let png = b"\x89PNG\r\n\x1a\nsynthetic poster";
+    let png = &synthetic_png(b"synthetic poster");
     let id: AssetId = serde_json::from_str(&http_post_bytes(&tulce, "/api/assets", png).await).unwrap();
     let mut remote = connect(&tulce, Role::Remote, "organist").await;
     let add = Command::AddImage { title: "Plakat".into(), asset_id: id.clone() };
@@ -938,12 +953,12 @@ async fn pictures_of_sets_travel_in_the_library_file() {
             .unwrap();
     assert_eq!(preview.pictures_added, 1, "{preview:?}");
     assert!(preview.sets_added >= 1, "{preview:?}");
-    assert_ne!(http_get_bytes(&gowarzewo, &path).await, png, "a dry run stores no picture");
+    assert_ne!(http_get_bytes(&gowarzewo, &path).await, *png, "a dry run stores no picture");
 
     let merged: MergeReport =
         serde_json::from_str(&http_post_bytes(&gowarzewo, "/api/library/merge", &bundle).await).unwrap();
     assert_eq!(merged, preview);
-    assert_eq!(http_get_bytes(&gowarzewo, &path).await, png);
+    assert_eq!(http_get_bytes(&gowarzewo, &path).await, *png);
     let again: MergeReport =
         serde_json::from_str(&http_post_bytes(&gowarzewo, "/api/library/merge", &bundle).await).unwrap();
     assert_eq!((again.pictures_added, again.sets_added), (0, 0), "{again:?}");
@@ -1225,9 +1240,20 @@ async fn uploaded_pictures_and_pauses_become_set_items_and_reach_the_screen() {
     use sursum_protocol::{AssetId, ErrorCode, SlideBody};
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path(), "boot-1").await;
-    let png = b"\x89PNG\r\n\x1a\nsynthetic picture bytes";
+    let png = &synthetic_png(b"synthetic picture bytes");
     let id: AssetId = serde_json::from_str(&http_post_bytes(&server, "/api/assets", png).await).unwrap();
-    assert!(http_post_bytes(&server, "/api/assets", b"GIF89a").await.contains("not a PNG"));
+    let (status, why) = http_post_bytes_with_status(&server, "/api/assets", b"GIF89a").await;
+    assert_eq!(status, 415, "{why}");
+    assert!(why.contains("not a PNG"), "{why}");
+    // A small JPEG whose header claims 30000×30000 pixels is refused before it is decoded.
+    let mut bomb = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(16, 16).write_to(&mut bomb, image::ImageFormat::Jpeg).unwrap();
+    let mut bomb = bomb.into_inner();
+    let frame = bomb.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
+    bomb[frame + 5..frame + 9].copy_from_slice(&[0x75, 0x30, 0x75, 0x30]);
+    let (status, why) = http_post_bytes_with_status(&server, "/api/assets", &bomb).await;
+    assert_eq!(status, 413, "{why}");
+    assert!(why.contains("megapixels"), "{why}");
 
     let mut remote = connect(&server, Role::Remote, "organist").await;
     let mut screen = connect(&server, Role::Screen, "screen").await;
@@ -1385,7 +1411,7 @@ async fn the_parish_logo_is_stored_and_reaches_the_screen_after_a_restart() {
     use sursum_protocol::{AssetId, ErrorCode};
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path(), "boot-1").await;
-    let png = b"\x89PNG\r\n\x1a\nsynthetic logo";
+    let png = &synthetic_png(b"synthetic logo");
     let id: AssetId = serde_json::from_str(&http_post_bytes(&server, "/api/assets", png).await).unwrap();
     let mut remote = connect(&server, Role::Remote, "admin").await;
     let unknown = Command::SetLogo { asset_id: Some(AssetId(format!("{}.png", "1".repeat(64)))) };

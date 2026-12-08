@@ -150,7 +150,9 @@ in `config.toml` (`[display_power]`).
 
 Uploaded pictures (posters, the parish logo) are stored once per content hash in
 `<data>/assets/<sha256>.<ext>` (PNG, JPEG, WebP by magic bytes; atomic writes; 2 GB quota) and
-served at `/assets/<id>` as immutable. Image slides and the logo are drawn inside the content
+served at `/assets/<id>` as immutable. An upload larger than the stage, or turned by its EXIF
+orientation, is stored upright and fitted to 1920×1080 (ADR 0034), so the screen never decodes a
+camera-sized photo; pictures from `.sursum` files and backups are stored as they came. Image slides and the logo are drawn inside the content
 rectangle and decoded before they are shown.
 
 ## Rights (ADRs 0016, 0024)

@@ -31,7 +31,8 @@ pub enum PictureError {
     Empty,
 }
 
-/// The largest picture kept, in pixels per side: enough for a 4K mode.
+/// The largest picture kept, in pixels per side: enough for a 4K mode. The server fits uploads to
+/// the stage before storing them (ADR 0034); this catches pictures stored before that.
 const MAX_SIDE: (u32, u32) = (SCENE_WIDTH * 2, SCENE_HEIGHT * 2);
 
 impl Picture {
