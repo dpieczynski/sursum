@@ -556,6 +556,14 @@ checklist in `android/README.md` has passed.
   way: the old slide showing through as black or the logo lifted over a new item; a screen that
   cannot start now backs off (it restarted 687 times in a 3-minute trial). Merged on 2026-12-04;
   the published WPE packages (`wpewebkit-2.54.3-1-deb13sursum1`) were deleted the same day
+- [x] Uploaded pictures fitted to the stage (ADR 0034, 2026-12-08), after the hardware check's
+  12 Mpx photo (screen PSS 78 → 125 MB, a large JPEG slower to appear): `POST /api/assets`
+  stores a picture larger than 1920×1080 or turned by its EXIF orientation upright and scaled to
+  fit (Catmull-Rom; PNG for PNGs and transparency, else JPEG 90; an RGB or grey ICC profile kept,
+  EXIF dropped), at most 64 Mpx (`TooManyPixels`, 413), one at a time; smaller upright pictures keep their bytes and id;
+  `.sursum` and backup pictures stay byte-exact; the screen's own scaling stays as a safety net.
+  A 12 Mpx JPEG takes ≈ 0.2 s on a laptop. ⚠ Not yet measured on the Pi 5: the time to fit a
+  12 Mpx photo and the screen's PSS after showing the fitted picture
 
 ## Later
 

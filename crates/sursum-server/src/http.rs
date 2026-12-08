@@ -396,7 +396,7 @@ async fn upload_asset(State(app): State<App>, body: axum::body::Bytes) -> Respon
         Ok(Err(error @ crate::assets::AssetError::UnsupportedType)) => {
             (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string()).into_response()
         }
-        Ok(Err(error @ crate::assets::AssetError::TooLarge)) => {
+        Ok(Err(error @ (crate::assets::AssetError::TooLarge | crate::assets::AssetError::TooManyPixels))) => {
             (StatusCode::PAYLOAD_TOO_LARGE, error.to_string()).into_response()
         }
         Ok(Err(error @ crate::assets::AssetError::Full)) => {

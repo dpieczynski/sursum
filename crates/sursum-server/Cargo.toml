@@ -41,6 +41,8 @@ serde_json.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
 futures-util.workspace = true
+# Fitting uploaded pictures to the stage (ADR 0034); the formats the screen draws.
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 
 # HDMI-CEC through the kernel's CEC device (ADR 0012); Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]

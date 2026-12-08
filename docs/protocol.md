@@ -80,6 +80,10 @@ or on trial) or `failed` (nothing changed). `GET /api/update/status` answers
 target, last, can_install }` on devices running the image, absent elsewhere; `last` is
 `committed { version }` or `rolled_back { failed, database_restored }`. `build` differs from
 `system.version` only while a developer's build runs (`just try`).
+`POST /api/assets` takes the picture's bytes (PNG, JPEG or WebP, at most 25 MB and 64 Mpx) and
+answers its id as a JSON string; the id is that of the stored picture, which is fitted to the stage
+and turned upright first when needed (ADR 0034). Refusals: 415 (not a picture it can read), 413
+(too many bytes or pixels), 507 (the pictures' quota is full).
 `POST /api/assets/cleanup` takes `PictureCleanupRequest { dry_run }` and answers
 `PictureCleanup { pictures, bytes }`: what is (or would be) removed. Pictures in any version of
 any set in the database stay (other churches' sets and sets in review too).

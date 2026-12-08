@@ -28,6 +28,14 @@ fn png(text: &str) -> Vec<u8> {
     [b"\x89PNG\r\n\x1a\n".as_slice(), text.as_bytes()].concat()
 }
 
+/// A picture the server can read (uploads are decoded), one pixel per letter of `text`.
+fn real_png(text: &str) -> Vec<u8> {
+    let width = u32::try_from(text.len()).unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, 1).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
 /// Stores a picture as an earlier run of the server did, dated a day ahead: the device has no
 /// reliable clock (ADR 0030), so the clock may now be behind the time the file was written.
 fn old_picture(data_dir: &std::path::Path, text: &str) -> AssetId {
@@ -41,7 +49,7 @@ fn old_picture(data_dir: &std::path::Path, text: &str) -> AssetId {
 /// Uploads a picture to the running server, as the remote does, and dates its file an hour back:
 /// the date must not make it look old.
 async fn upload(server: &RunningServer, data_dir: &std::path::Path, text: &str) -> AssetId {
-    let bytes = png(text);
+    let bytes = real_png(text);
     let head = format!(
         "POST /api/assets HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nX-Sursum-Upload: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len()
