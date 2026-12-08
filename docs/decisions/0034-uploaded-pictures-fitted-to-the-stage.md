@@ -51,11 +51,11 @@ The server fits a picture a remote uploads to the stage before it stores it
     - a JPEG: its copy of the file, and the coefficients unless the picture is decoded a row of
       blocks at a time. That is the case for a baseline JPEG whose first scan holds every
       component, what phones and cameras write; a progressive one, or a baseline one with a scan
-      per component, keeps every coefficient until its last scan, 2 bytes a sample (3 bytes a
-      pixel with halved chroma, 6 with full chroma, 8 for CMYK). The header tells them apart (the
-      frame's marker, SOF0/SOF1 or SOF2, and the first scan's component count). zune-jpeg does
-      not expose the sampling factors or the first scan's component count, so our own reader
-      walks the header marker by marker for them; a header it does not read cleanly (stray
+      per component, keeps every coefficient until its last scan, 2 bytes a sample. The header
+      tells them apart (the frame's marker, SOF0/SOF1 or SOF2, and the first scan's component
+      count). zune-jpeg does not expose each component's sampling factors or the first scan's
+      component count, so our own reader walks the header marker by marker for them; a header it
+      does not read cleanly (stray
       bytes, a second frame, a marker without a length, an APP0 segment of 4 bytes, of which
       zune-jpeg 0.5.15 reads 5) counts as the costliest picture of its size. Because a reader of
       our own can still differ from the decoder, and a crafted file could show it a cheap decoy
@@ -64,7 +64,16 @@ The server fits a picture a remote uploads to the stage before it stores it
       reader's first scan header ends: it succeeds on the file cut there and fails on the file
       cut one byte shorter. It must also report the same kind of frame, size, component count
       and largest sampling factors. Any disagreement, or any error, counts as the costliest
-      picture;
+      picture. For that end to prove that both read the same scan header, our reader checks
+      every byte of it as zune-jpeg and T.81 do (1 to 4 components, each of the frame and named
+      once, Huffman tables 0 to 3, spectral selection up to 63, successive approximation up to
+      13): a scan header naming fewer components can then not hide inside the first one and end
+      at the same byte, since where it would start lies a length's high byte, a component count
+      or a table byte, never 0xFF. Where every coefficient is kept, their count comes from what
+      zune-jpeg reports alone: its component count, each component sampled at its largest
+      factors (6 bytes a pixel for usual colour, halved chroma or not, 8 for CMYK). That
+      overstates a progressive JPEG with halved chroma twice over, but never trusts our reader's
+      own sampling factors, which zune-jpeg cannot confirm;
     - a WebP: lossy planes, sized from the frame's own header before image-webp checks that
       against the picture, so in an extended WebP up to 384 MiB, the most a frame can claim, and
       three times the file for the partitions read into memory; the lossless decoder's working
@@ -78,8 +87,8 @@ The server fits a picture a remote uploads to the stage before it stores it
 
     | Picture | Mpx |
     |---|---|
-    | JPEG, baseline (any colour), or progressive with halved chroma | 65 |
-    | JPEG, progressive with full chroma / CMYK | 52 / 43 |
+    | JPEG, baseline (any colour) | 65 |
+    | JPEG, progressive (halved or full chroma) / CMYK | 52 / 43 |
     | PNG, 8-bit / 16-bit RGB / 16-bit RGBA | 65 / 55 / 41 |
     | WebP, simple lossy | 65 |
     | WebP, lossless, opaque / transparent | 62 / 55 |
@@ -90,7 +99,21 @@ The server fits a picture a remote uploads to the stage before it stores it
   - header reading itself is bounded: the PNG decoder may allocate at most 16 MB for itself (a
     colour profile unpacking to more is dropped), and WebP metadata is read through image-webp
     directly with a memory limit of the file's own length, since `image`'s WebP decoder sets none
-    and a 50-byte file could claim a 4 GB EXIF chunk.
+    and a 50-byte file could claim a 4 GB EXIF chunk. zune-jpeg 0.5.15's header parse takes time
+    by the square of the segments before the first scan: once it has seen a piece of extended
+    XMP, it sorts and checks every piece after each segment it reads. Pieces of 79 bytes, the
+    smallest, took it 32 ms for 5 000, 130 ms for 10 000 and 0.54 s for 20 000 (1.6 MB) on the
+    laptop below, so a 25 MB file of them would take over two minutes, and every header parse
+    (`image` parses the header again for the colour profile and the orientation) as long. Before any JPEG header is parsed, the segments are
+    counted in one pass the way zune-jpeg's header loop walks them (stray bytes, fill bytes, a
+    marker being a byte other than 0x00 and 0xFF right after an 0xFF, every segment read by its
+    length but an APP0 segment of length 6, of which it reads 7; a unit test checks that the walk
+    ends where zune-jpeg's parse does, also for files read in its own way), and a file with more
+    than 1 024 up to its first scan header is refused as not a picture (`UnsupportedType`, HTTP
+    415): files from phones, cameras and editors have a few dozen, so such a file is malformed or
+    crafted rather than too large, and the remote's message for 413 (make it smaller) would not
+    help. That bounds the reassembling to about a million steps (1 024 pieces: about a
+    millisecond).
   - **Not bounded: a lossless WebP's Huffman tables.** image-webp 0.2.5 reads a lossless
     picture's prefix codes in as many groups as its entropy image names, up to 65 536, five
     Huffman tables each, and allocates every table (2 KB for its first level once its codes reach
@@ -127,7 +150,8 @@ The server fits a picture a remote uploads to the stage before it stores it
   one (9248×6936) 0.75 s. On the Pi 5 it is not yet measured (⚠), nor is the screen's memory after
   a fitted picture. The memory estimate stays above what is used: the three were estimated at
   324, 342 and 386 MB, and the whole test process (file read, upload copy and all) peaked at 307,
-  320 and 368 MB.
+  320 and 368 MB. The progressive one is now estimated at 492 MB, its coefficients counted as if
+  its chroma were not halved.
 - Pictures above 65 Mpx, the costlier ones above their figures, and large extended or animated
   WebPs cannot be uploaded. The remote cannot tell which limit refused a picture, so its one
   message names both: files up to 25 MB and photos up to about 64 megapixels (MP, as phones'

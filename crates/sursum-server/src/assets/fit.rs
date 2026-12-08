@@ -36,7 +36,7 @@ mod jpeg_frame;
 /// header, before any pixel is decoded. [`MAX_FIT_BYTES`] allows this much for a baseline JPEG
 /// (what phones and cameras write) and an 8-bit PNG of every shape (see
 /// `every_baseline_jpeg_and_8_bit_png_within_the_limits_fits`); costlier pictures (a progressive
-/// JPEG with full chroma, a 16-bit PNG, an extended WebP) are refused below it by the estimate,
+/// JPEG, a 16-bit PNG, an extended WebP) are refused below it by the estimate,
 /// [`peak_bytes`] (see `the_estimate_refuses_costlier_pictures_below_the_pixel_limit`).
 pub const MAX_PIXELS: u64 = 65_000_000;
 
@@ -92,7 +92,8 @@ static FITTING: Mutex<()> = Mutex::new(());
 /// screen draws.
 ///
 /// # Errors
-/// [`AssetError::UnsupportedType`] if the picture cannot be read, [`AssetError::TooManyPixels`]
+/// [`AssetError::UnsupportedType`] if the picture cannot be read (or is a JPEG with more segments
+/// before its first scan than [`jpeg_frame::MAX_SEGMENTS`]), [`AssetError::TooManyPixels`]
 /// for more than [`MAX_PIXELS`], a side longer than [`MAX_SIDE`] or more memory than
 /// [`MAX_FIT_BYTES`].
 pub(super) fn to_stage(bytes: &[u8], kind: Kind) -> Result<Cow<'_, [u8]>, AssetError> {
@@ -147,6 +148,12 @@ impl<'a> Source<'a> {
                 animated: false,
             },
             Kind::Jpeg => {
+                // zune-jpeg's header parse (run by `JpegDecoder::new` and again for the colour
+                // profile and orientation) takes time by the square of the segments before the
+                // first scan; a file with more than any real one has is not read at all.
+                if jpeg_frame::segments_before_first_scan(bytes) > jpeg_frame::MAX_SEGMENTS {
+                    return Err(AssetError::UnsupportedType);
+                }
                 let mut decoder = JpegDecoder::new(Cursor::new(bytes)).map_err(|error| refusal(&error))?;
                 decoder.set_limits(limits).map_err(|error| refusal(&error))?;
                 // The decoder copies the file, and unless the picture is a baseline one decoded a
@@ -568,7 +575,7 @@ mod tests {
         let halved = &[0x22, 0x11, 0x11];
         assert_eq!(jpeg(0xc0, halved, 3), 65, "baseline");
         assert_eq!(jpeg(0xc0, &[0x11; 4], 4), 65, "baseline CMYK");
-        assert_eq!(jpeg(0xc2, halved, 1), 65, "progressive");
+        assert_eq!(jpeg(0xc2, halved, 1), 52, "progressive");
         assert_eq!(jpeg(0xc2, &[0x11; 3], 1), 52, "progressive, full chroma");
         assert_eq!(jpeg(0xc2, &[0x11; 4], 1), 43, "progressive CMYK");
 
@@ -626,6 +633,30 @@ mod tests {
         let decoy = jpeg_frame::tests::decoy_behind_app0();
         assert_eq!(JpegDecoder::new(Cursor::new(&decoy)).unwrap().dimensions(), (8160, 6120));
         assert_eq!(to_stage(&decoy, Kind::Jpeg), Err(AssetError::TooManyPixels));
+    }
+
+    /// zune-jpeg's header parse takes time by the square of the segments before the first scan:
+    /// a file with more than [`jpeg_frame::MAX_SEGMENTS`] of them is refused before any parse.
+    #[test]
+    fn a_jpeg_with_thousands_of_segments_before_its_scan_is_refused_at_once() {
+        let comments = |count| {
+            let mut bytes = vec![0xff, 0xd8];
+            for _ in 0..count {
+                bytes.extend_from_slice(&[0xff, 0xfe, 0, 2]);
+            }
+            let halved = &[0x22, 0x11, 0x11];
+            bytes.extend_from_slice(&jpeg_frame::tests::frame_and_scan(0xc0, (4000, 3000), halved, 3));
+            bytes
+        };
+        let fewer = comments(1000);
+        assert_eq!(jpeg_frame::segments_before_first_scan(&fewer), 1002);
+        assert!(Source::open(&fewer, Kind::Jpeg).is_ok());
+        let many = comments(2000);
+        let started = std::time::Instant::now();
+        assert!(matches!(Source::open(&many, Kind::Jpeg), Err(AssetError::UnsupportedType)));
+        let taken = started.elapsed();
+        assert!(taken < std::time::Duration::from_millis(100), "{taken:?}");
+        assert_eq!(to_stage(&many, Kind::Jpeg), Err(AssetError::UnsupportedType));
     }
 
     /// [`peak_bytes`] of a picture of this size, colour and overhead.
