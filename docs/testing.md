@@ -71,8 +71,7 @@ started them another way).
   server is down and no transition on reconnect, black when it comes back with nothing live or
   another protocol (also over the logo and the test card), a picture shown only once fetched and
   decoded or once a later snapshot brings it, black not waiting for a hidden picture, and a screen
-  without a display never connecting. They replaced the WebDriver
-  screen suite that ran the web screen on WPE WebKit. `cargo test --release -p sursum-screen --
+  without a display never connecting. `cargo test --release -p sursum-screen --
   --ignored --nocapture` prints how long drawing a slide and one crossfade frame take.
 - **WASM tests** (`just test-wasm`: `wasm-bindgen-test` with `chromium-driver`, Chromium only): late
   work of unmounted components (`crates/sursum-slide/tests/unmount.rs`: `SlidePreview` does not

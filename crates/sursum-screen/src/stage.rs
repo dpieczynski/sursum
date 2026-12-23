@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the screen shows at any moment, as plain data and time: two content layers that
 //! crossfade, black masks over exclusion zones, the black/logo overlay on top and the
-//! calibration test card above everything (ADR 0008). The same rules as the web screen's
-//! `LayeredStage` had (ADR 0032):
+//! calibration test card above everything (ADR 0008):
 //!
 //! - only the newest snapshot matters: a new one finishes a running crossfade at once and starts
 //!   from there, so the screen never lags behind the operator;

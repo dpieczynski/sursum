@@ -3,7 +3,7 @@
 //! device from the remote, without the internet and without reflashing, with the Raspberry Pi
 //! firmware's `tryboot` as the safety net. Since ADR 0022 this is the only update path: the
 //! server itself is part of the system (`/usr/lib/sursum/sursum-server`), so one update brings a
-//! new server, kiosk, browser and kernel together, and a device has one version.
+//! new server, screen and kernel together, and a device has one version.
 //!
 //! A file is a ZIP with:
 //! - `manifest.json`: format, version (the image's build id) and the size and SHA-256 of each image;

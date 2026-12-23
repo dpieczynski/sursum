@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The audience screen (ADR 0032): a small native program that follows the server's screen
-//! snapshots over the same WebSocket the web screen used and draws them straight onto the
-//! display through KMS/DRM, without a browser or a compositor.
+//! snapshots over its WebSocket and draws them straight onto the display through KMS/DRM, without
+//! a browser or a compositor.
 //!
 //! It holds no logic (hard rule 1): the server chooses the slide, the font size, the rows and
 //! the layout; this draws them. It never shows anything but content, black, the logo or, while

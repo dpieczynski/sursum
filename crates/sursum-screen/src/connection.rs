@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The screen's WebSocket to the server on this machine, as the web screen's `sursum-client`
-//! kept it (the server's screen guard counts on the same timing):
+//! The screen's WebSocket to the server on this machine (the server's screen guard counts on its
+//! timing):
 //! - connects to `/ws/screen`, introduces itself with `Hello` and passes on every snapshot;
 //! - reconnects after a drop with exponential backoff (250 ms → 5 s, plus up to 250 ms jitter);
 //! - sends `Ping` every 5 s and reconnects at once if nothing arrived for 15 s;
