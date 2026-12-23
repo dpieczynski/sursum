@@ -29,9 +29,6 @@ pub struct Config {
     /// What kind of installation this is, so the remote offers only what makes sense: a device
     /// with a screen, or the desktop program's library without one (never from `config.toml`).
     pub installation: sursum_protocol::Installation,
-    /// The protocol version the WebSocket sessions speak: always `PROTOCOL_VERSION`, except in
-    /// browser tests (`e2e-hooks` feature) that play a server from another release.
-    pub protocol_version: u16,
     /// How long the picture clean-up keeps an upload that nothing uses yet (the remote adds it to
     /// the set right after uploading): [`crate::assets::FRESH_UPLOAD`]; tests shorten it.
     pub fresh_upload: std::time::Duration,
@@ -77,7 +74,6 @@ impl Config {
             allow_public_clients: false,
             access: crate::auth::AccessMode::Pin,
             installation: sursum_protocol::Installation::Screen,
-            protocol_version: sursum_protocol::PROTOCOL_VERSION,
             fresh_upload: crate::assets::FRESH_UPLOAD,
             display_power: DisplayPowerConfig::None,
             screen_guard: None,

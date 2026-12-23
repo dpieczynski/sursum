@@ -8,16 +8,10 @@ use sursum_protocol::{SCENE_HEIGHT, SCENE_WIDTH};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-/// A frame that fills its container and holds a scaled stage. `stage_ref` gives access to the
-/// stage element (used for measuring and test attributes).
+/// A frame that fills its container and holds a scaled stage.
 #[component]
-pub fn Stage(
-    children: Children,
-    #[prop(optional)] stage_ref: Option<NodeRef<leptos::html::Div>>,
-    #[prop(optional, into)] class: String,
-) -> impl IntoView {
+pub fn Stage(children: Children) -> impl IntoView {
     let frame = NodeRef::<leptos::html::Div>::new();
-    let stage = stage_ref.unwrap_or_default();
     let transform = RwSignal::new(String::from("scale(1)"));
 
     Effect::new(move |_| {
@@ -41,8 +35,8 @@ pub fn Stage(
     });
 
     view! {
-        <div class=format!("sursum-frame {class}") node_ref=frame>
-            <div class="sursum-stage" node_ref=stage style:transform=move || transform.get()>
+        <div class="sursum-frame" node_ref=frame>
+            <div class="sursum-stage" style:transform=move || transform.get()>
                 {children()}
             </div>
         </div>

@@ -6,7 +6,7 @@ All tests are Rust; no Node or Python is needed.
 |---|---|
 | `just test` | unit + integration tests (native), incl. text fitting with the bundled font (`sursum_core::fit`), the screen's pixel tests (`sursum-screen`) and pure frontend logic (backoff, labels) |
 | `just test-wasm` | `wasm-bindgen-test` in Chromium (via the chromedriver container): a preview unmounted mid-work does not panic |
-| `just e2e` | builds the remote, an `e2e-hooks` server and the screen, then end-to-end tests with the real screen offscreen: the remote on Chromium, then the remote suites on WebKitGTK (ADR 0021) |
+| `just e2e` | builds the remote, the server and the screen, then end-to-end tests with the real screen offscreen: the remote on Chromium, then the remote suites on WebKitGTK (ADR 0021) |
 | `just lint` | rustfmt, leptosfmt, clippy `-D warnings` (native, `wasm32-unknown-unknown`, and the desktop program's Windows window), SPDX check, cargo-deny |
 | `just desktop-smoke` | starts the desktop program with an empty data folder until the remote in its window connects (needs a display; CI uses `dbus-run-session -- xvfb-run -a`) |
 | `just screenshots [dir]` | PNG screenshots of the screen (its offscreen frame) and the remote (needs `just browsers`) |
@@ -34,7 +34,7 @@ its port back even while other tests run), and counts it as started once its own
 listens; that output is kept in the data directory and printed if it fails to start. Tests that
 watch the screen start their own `sursum-screen --offscreen` against their server (`Screen`,
 `with_screen`), which writes `shown.json` and `frame.png` whenever it settles. Tests always close
-their session (`with_browser`). The Chromium pass of `just e2e` runs three tests at a time
+their session (`with_engine`). The Chromium pass of `just e2e` runs three tests at a time
 (`SURSUM_E2E_THREADS`); the WebKitGTK pass runs with `--test-threads=1`, since its driver allows
 one session at a time and loses clicks under load.
 
@@ -79,7 +79,7 @@ started them another way).
   panic on its disposed signals). Nothing in the browser measures text any more (ADR 0031). The
   pure parts of `sursum-client` (backoff) are native unit tests.
 - **End-to-end** (`e2e/`, crate `sursum-e2e`, thirtyfour 0.38, classic WebDriver only): the
-  harness starts the real server binary (built with the test-only `e2e-hooks` feature) and the
+  harness starts the real server binary and the
   real screen offscreen, and opens browser sessions for each remote. Engines: Chromium and
   WebKitGTK (remote); Firefox and Safari are not in the harness. Key tests: editing the set never
   changes the screen (its deck, slide and transition count); text drawn at the server's size fits

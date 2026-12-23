@@ -167,13 +167,6 @@ pub fn write(export: &Export, data_dir: &Path, out: impl Write + Seek) -> anyhow
     Ok(())
 }
 
-/// The whole file in memory (tests, small libraries).
-pub fn export(database: &Database, data_dir: &Path) -> anyhow::Result<Vec<u8>> {
-    let mut buffer = std::io::Cursor::new(Vec::new());
-    write(&collect(database)?, data_dir, &mut buffer)?;
-    Ok(buffer.into_inner())
-}
-
 fn write_document(out: &mut impl Write, id: &str, heads: &Heads) -> anyhow::Result<()> {
     let heads = heads.versions().iter().map(file_version).collect::<anyhow::Result<_>>()?;
     serde_json::to_writer(&mut *out, &FileDocument { id: id.to_owned(), heads })?;
@@ -463,6 +456,14 @@ fn title(id: &SongId, heads: &Heads) -> anyhow::Result<String> {
     Ok(song_from_body(id, body)?.title().to_owned())
 }
 
+/// The library of `database` written to a file (without pictures) and read back.
+#[cfg(test)]
+pub(crate) fn file_of(database: &Database) -> Incoming {
+    let mut file = std::io::Cursor::new(Vec::new());
+    write(&collect(database).unwrap(), Path::new(""), &mut file).unwrap();
+    read_bundle(file).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,10 +500,6 @@ mod tests {
 
     fn live_ids(database: &Database) -> Vec<String> {
         database.load_songs().unwrap().into_iter().map(|song| song.id.as_str().to_owned()).collect()
-    }
-
-    fn file_of(database: &Database) -> Incoming {
-        read_bundle(std::io::Cursor::new(export(database, std::path::Path::new("")).unwrap())).unwrap()
     }
 
     fn sync(from: &Database, to: &mut Database) -> MergeReport {

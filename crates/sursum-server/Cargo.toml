@@ -13,10 +13,6 @@ publish.workspace = true
 name = "sursum-server"
 path = "src/main.rs"
 
-[features]
-# Test-only hooks for the end-to-end suite (e.g. speaking another protocol version).
-e2e-hooks = []
-
 [dependencies]
 sursum-protocol.workspace = true
 sursum-core.workspace = true
@@ -49,7 +45,6 @@ image = { workspace = true, features = ["png", "jpeg", "webp"] }
 cec_linux.workspace = true
 
 [dev-dependencies]
-flate2.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true

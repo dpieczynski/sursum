@@ -117,12 +117,6 @@ impl Verse {
             }],
         }
     }
-
-    /// The custom label if any, otherwise the verse name (`v1`, `c`). The remote gets sections
-    /// as [`sursum_protocol::SectionName`] (see `slides::section_name`) and words them itself.
-    pub fn display_label(&self) -> String {
-        self.label.clone().unwrap_or_else(|| self.name.0.clone())
-    }
 }
 
 /// A song number in a songbook, e.g. `{ songbook: "Śpiewnik", entry: "123" }`.
@@ -413,13 +407,5 @@ mod tests {
     #[test]
     fn verse_names_are_lowercase() {
         assert_eq!(VerseName::new(" V1 ").0, "v1");
-    }
-
-    #[test]
-    fn custom_label_wins_over_verse_name() {
-        let mut verse = Verse::simple("o1", &["text"]);
-        assert_eq!(verse.display_label(), "o1");
-        verse.label = Some("Alleluja".to_owned());
-        assert_eq!(verse.display_label(), "Alleluja");
     }
 }

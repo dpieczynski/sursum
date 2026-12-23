@@ -3,7 +3,7 @@
 //! screen, in the font size the server chose for the screen (ADR 0031), without transitions.
 
 use leptos::prelude::*;
-use sursum_protocol::{LiveSlide, ScreenLayout, SlideBody};
+use sursum_protocol::{LiveSlide, ScreenLayout};
 
 use crate::calibration::rect_style;
 use crate::slide_view::SlideView;
@@ -21,7 +21,6 @@ pub struct PreviewData {
 pub fn SlidePreview(
     #[prop(into)] data: Signal<Option<PreviewData>>,
     #[prop(into, optional)] dimmed: Signal<bool>,
-    #[prop(into, optional)] class: String,
 ) -> impl IntoView {
     let content = move || {
         data.get().and_then(|data| {
@@ -42,30 +41,15 @@ pub fn SlidePreview(
         })
     };
 
-    // Test hooks: the size and number of rows drawn, compared with the screen in end-to-end tests.
+    // Test hook: the size drawn, compared with the screen in end-to-end tests.
     let font_px_attr = move || data.with(|data| data.as_ref().map(|data| data.live.fit.font_px.to_string()));
-    let line_count_attr =
-        move || data.with(|data| data.as_ref().map(|data| line_count(&data.live).to_string()));
     let opacity = move || if dimmed.get() { "0.35" } else { "1" };
 
     view! {
-        <Stage class=format!("sursum-preview {class}")>
-            <div
-                class="sursum-layer"
-                style:opacity=opacity
-                data-font-px=font_px_attr
-                data-line-count=line_count_attr
-            >
+        <Stage>
+            <div class="sursum-layer" style:opacity=opacity data-font-px=font_px_attr>
                 {content}
             </div>
         </Stage>
-    }
-}
-
-/// Number of rows on the previewed slide (exposed for tests comparing preview and screen).
-fn line_count(live: &LiveSlide) -> usize {
-    match crate::shown::shown_slide(live).map(|slide| slide.body) {
-        Some(SlideBody::Lyrics { lines } | SlideBody::Text { lines, .. }) => lines.len(),
-        _ => 0,
     }
 }

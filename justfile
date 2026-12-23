@@ -107,10 +107,9 @@ test-wasm:
 # sessions and each test has its own server, screen and data. The WebKitGTK pass stays serial (its
 # driver allows one session and loses clicks under load; `click_until_shown`).
 e2e: build-web
-    cargo build -p sursum-server --features e2e-hooks
-    cargo build -p sursum-screen
-    SURSUM_E2E_BROWSER=chromium cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
-    SURSUM_E2E_BROWSER=chromium SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
+    cargo build -p sursum-server -p sursum-screen
+    cargo test -p sursum-e2e -- --ignored --test-threads={{e2e_threads}}
+    SURSUM_E2E_REMOTE_BROWSER=webkitgtk cargo test -p sursum-e2e \
         --test remote --test remote_live --test remote_sets --test remote_library --test remote_files \
         -- --ignored --test-threads=1
 

@@ -40,11 +40,6 @@ struct Args {
     /// `sursum` program does this itself; the flag lets the browser tests reach the same mode.
     #[arg(long, hide = true)]
     library: bool,
-    /// Test-only: speak another protocol version on the WebSocket, like a server from another
-    /// release (needs the `e2e-hooks` feature).
-    #[cfg(feature = "e2e-hooks")]
-    #[arg(long, hide = true)]
-    protocol_version: Option<u16>,
     #[command(subcommand)]
     command: Option<Task>,
 }
@@ -155,10 +150,6 @@ async fn main() -> anyhow::Result<()> {
         config.listen = listen;
     }
     config.allowed_origins.extend(args.allow_origins);
-    #[cfg(feature = "e2e-hooks")]
-    if let Some(protocol) = args.protocol_version {
-        config.protocol_version = protocol;
-    }
     if args.open_without_pin {
         config.access = sursum_server::auth::AccessMode::Local;
     }

@@ -4,10 +4,9 @@
 //! sessions for the remote through a WebDriver server.
 //!
 //! Environment:
-//! - `SURSUM_SERVER_BIN`: server binary (default: `target/debug/sursum-server`; build it with
-//!   `--features e2e-hooks` for the protocol-change test);
+//! - `SURSUM_SERVER_BIN`: server binary (default: `target/debug/sursum-server`);
 //! - `SURSUM_SCREEN_BIN`: screen binary (default: `target/debug/sursum-screen`);
-//! - `SURSUM_E2E_BROWSER`: `chromium` (default), the engine of tests that use one browser;
+//! - `SURSUM_E2E_BROWSER`: `chromium` (default), the engine of the examples (screenshots);
 //! - `SURSUM_E2E_REMOTE_BROWSER`: `chromium` (default) or `webkitgtk`, the remotes' engine (the
 //!   remote on WebKit, ADR 0021: the desktop program's Linux window is WebKitGTK);
 //! - `SURSUM_CHROMIUM_BINARY`: Chromium or Chrome (default `/usr/bin/chromium`, as in the
@@ -129,7 +128,7 @@ impl Server {
             #[cfg(unix)]
             notify_socket: None,
         };
-        server.spawn(&[]).await?;
+        server.spawn().await?;
         Ok(server)
     }
 
@@ -153,17 +152,11 @@ impl Server {
 
     /// Starts the process again on the same port and data directory.
     pub async fn restart(&mut self) -> anyhow::Result<()> {
-        self.restart_with(&[]).await
-    }
-
-    /// Starts the process again with `more_args` for this run only (e.g. a test-only flag that
-    /// plays a server from another release).
-    pub async fn restart_with(&mut self, more_args: &[&str]) -> anyhow::Result<()> {
         self.kill();
-        self.spawn(more_args).await
+        self.spawn().await
     }
 
-    async fn spawn(&mut self, more_args: &[&str]) -> anyhow::Result<()> {
+    async fn spawn(&mut self) -> anyhow::Result<()> {
         let log = std::fs::File::create(self.log_path())?;
         let mut process = Process::new(server_binary());
         process
@@ -172,7 +165,6 @@ impl Server {
             .arg("--listen")
             .arg(self.addr.to_string())
             .args(&self.extra_args)
-            .args(more_args)
             .env_remove("NOTIFY_SOCKET")
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -469,7 +461,6 @@ impl Screen {
             "data-deck-id" => shown.deck_id,
             "data-transitions" => shown.transitions.to_string(),
             "data-overlay" => shown.overlay,
-            "data-font-px" => shown.font_px.map(|px| px.to_string()).unwrap_or_default(),
             _ => String::new(),
         }
     }
@@ -660,18 +651,9 @@ impl Browser {
     }
 }
 
-/// Opens a browser window, runs `test` with it and always closes the session afterwards
+/// Opens a window of `browser`, runs `test` with it and always closes the session afterwards
 /// (WebKitGTK's WebDriver allows only one session at a time, so a leaked session would break
 /// later tests).
-pub async fn with_browser(
-    width: u32,
-    height: u32,
-    test: impl AsyncFnOnce(&WebDriver) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    with_engine(Browser::from_env(), width, height, test).await
-}
-
-/// Like [`with_browser`], but with an explicit engine (for cross-engine tests).
 pub async fn with_engine(
     browser: Browser,
     width: u32,
@@ -776,25 +758,6 @@ pub async fn wait_for_slide(screen: &Screen, key_prefix: &str) -> anyhow::Result
     wait_until(Duration::from_secs(10), || async { screen.shown().slide_key.starts_with(key_prefix) })
         .await
         .with_context(|| format!("screen never showed a slide starting with {key_prefix:?}"))
-}
-
-/// A screenshot decoded to RGBA pixels.
-pub async fn screenshot(driver: &WebDriver) -> anyhow::Result<image::RgbaImage> {
-    let png = driver.screenshot_as_png().await?;
-    Ok(image::load_from_memory(&png)?.to_rgba8())
-}
-
-/// Fraction of pixels that differ noticeably between two images of the same size.
-pub fn difference(a: &image::RgbaImage, b: &image::RgbaImage) -> f64 {
-    if a.dimensions() != b.dimensions() {
-        return 1.0;
-    }
-    let differing = a
-        .pixels()
-        .zip(b.pixels())
-        .filter(|(p, q)| p.0.iter().zip(q.0.iter()).any(|(x, y)| x.abs_diff(*y) > 16))
-        .count();
-    differing as f64 / f64::from(a.width() * a.height())
 }
 
 /// True if every pixel inside the rectangle is (nearly) black.

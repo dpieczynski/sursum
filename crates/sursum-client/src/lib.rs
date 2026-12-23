@@ -2,7 +2,7 @@
 //! The remote's WebSocket client (the screen is native and has its own, `sursum-screen`'s
 //! `connection.rs`, with the same timing).
 //!
-//! It connects to `/ws/<role>` on the page's own host, introduces itself with `Hello`, passes
+//! It connects to `/ws/remote` on the page's own host, introduces itself with `Hello`, passes
 //! every server message to a callback and keeps the connection alive:
 //! - reconnects after a drop with exponential backoff (250 ms → 5 s, plus jitter);
 //! - sends `Ping` every 5 s and reconnects at once if nothing arrived for 15 s (a dead Wi-Fi
@@ -52,7 +52,6 @@ pub struct Client {
 }
 
 struct Inner {
-    role: Role,
     client_id: ClientId,
     on_message: Box<dyn Fn(ServerMsg)>,
     status: RwSignal<Status>,
@@ -66,10 +65,9 @@ struct Inner {
 }
 
 impl Client {
-    /// Connects as `role` and calls `on_message` for every message from the server.
-    pub fn connect(role: Role, on_message: impl Fn(ServerMsg) + 'static) -> Client {
+    /// Connects and calls `on_message` for every message from the server.
+    pub fn connect(on_message: impl Fn(ServerMsg) + 'static) -> Client {
         let inner = Rc::new(Inner {
-            role,
             client_id: client_id(),
             on_message: Box::new(on_message),
             status: RwSignal::new(Status::Connecting),
@@ -102,32 +100,16 @@ impl Client {
     }
 }
 
-/// How the server that answered `Welcome` differs from the one this page was built for. Either
-/// way the page should reload; the two differ in what the connection does meanwhile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServerChange {
-    /// Another protocol version: the server closes the connection right after `Welcome` and
-    /// never sends a snapshot, so a page waiting for one would wait forever. Reload now.
-    Protocol,
-    /// The same protocol from another build: snapshots keep coming, so the page may wait for a
-    /// moment that suits it.
-    Build,
-}
-
-/// What changed on the server, if `message` is a `Welcome` from another protocol or build.
-pub fn server_change(message: &ServerMsg) -> Option<ServerChange> {
-    let ServerMsg::Welcome { protocol, build_id } = message else { return None };
-    if *protocol != PROTOCOL_VERSION {
-        Some(ServerChange::Protocol)
-    } else if build_id != BUILD_ID {
-        Some(ServerChange::Build)
-    } else {
-        None
-    }
+/// Whether `message` is a `Welcome` from another protocol or build than this page was built for:
+/// the page should reload (a server of another protocol closes the connection right after
+/// `Welcome` and never sends a snapshot).
+pub fn server_changed(message: &ServerMsg) -> bool {
+    matches!(message, ServerMsg::Welcome { protocol, build_id }
+        if *protocol != PROTOCOL_VERSION || build_id != BUILD_ID)
 }
 
 fn open(inner: &Rc<Inner>) {
-    let Some(url) = socket_url(inner.role) else { return };
+    let Some(url) = socket_url() else { return };
     let Ok(socket) = web_sys::WebSocket::new(&url) else {
         schedule_reconnect(inner);
         return;
@@ -141,7 +123,7 @@ fn open(inner: &Rc<Inner>) {
         inner.status.set(Status::Connected);
         let hello = ClientMsg::Hello {
             protocol: PROTOCOL_VERSION,
-            role: inner.role,
+            role: Role::Remote,
             client_id: inner.client_id.clone(),
             build_id: BUILD_ID.to_owned(),
         };
@@ -240,15 +222,11 @@ fn send(inner: &Inner, message: &ClientMsg) -> bool {
     socket.send_with_str(&json).is_ok()
 }
 
-/// `ws://<host>/ws/<role>` (or `wss://` on HTTPS pages).
-fn socket_url(role: Role) -> Option<String> {
+/// `ws://<host>/ws/remote` (or `wss://` on HTTPS pages).
+fn socket_url() -> Option<String> {
     let location = web_sys::window()?.location();
     let scheme = if location.protocol().ok()? == "https:" { "wss" } else { "ws" };
-    let path = match role {
-        Role::Screen => "screen",
-        Role::Remote => "remote",
-    };
-    Some(format!("{scheme}://{}/ws/{path}", location.host().ok()?))
+    Some(format!("{scheme}://{}/ws/remote", location.host().ok()?))
 }
 
 /// A random identity, kept in `localStorage` so a device keeps it across reloads.
@@ -283,20 +261,11 @@ mod tests {
     }
 
     #[test]
-    fn another_protocol_is_a_protocol_change_whatever_the_build() {
-        assert_eq!(server_change(&welcome(PROTOCOL_VERSION + 1, BUILD_ID)), Some(ServerChange::Protocol));
-        assert_eq!(server_change(&welcome(PROTOCOL_VERSION + 1, "other")), Some(ServerChange::Protocol));
-    }
-
-    #[test]
-    fn another_build_of_the_same_protocol_is_a_build_change() {
-        assert_eq!(server_change(&welcome(PROTOCOL_VERSION, "other")), Some(ServerChange::Build));
-    }
-
-    #[test]
-    fn the_same_server_or_another_message_is_no_change() {
-        assert_eq!(server_change(&welcome(PROTOCOL_VERSION, BUILD_ID)), None);
-        assert_eq!(server_change(&ServerMsg::Pong), None);
+    fn another_protocol_or_build_is_a_change() {
+        assert!(server_changed(&welcome(PROTOCOL_VERSION + 1, BUILD_ID)));
+        assert!(server_changed(&welcome(PROTOCOL_VERSION, "other")));
+        assert!(!server_changed(&welcome(PROTOCOL_VERSION, BUILD_ID)));
+        assert!(!server_changed(&ServerMsg::Pong));
     }
 
     #[test]

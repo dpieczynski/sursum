@@ -29,14 +29,7 @@ pub fn CalibrationPattern(
     };
     let zones = move || profile.get().exclusions.into_iter().map(zone_view).collect_view();
     let text_area = move || outline("sursum-calibration-content", content.get());
-    view! {
-        <div class="sursum-calibration" data-calibration="on">
-            {grid_labels()}
-            {safe_area}
-            {text_area}
-            {zones}
-        </div>
-    }
+    view! { <div class="sursum-calibration">{grid_labels()} {safe_area} {text_area} {zones}</div> }
 }
 
 /// Column letters along the top and row numbers along the left, so the person in the nave can
