@@ -15,7 +15,7 @@ use sursum_core::layout;
 use sursum_core::model::{ItemKind, ServiceSet, SetItem, Song};
 use sursum_core::program::{Context, Live, Outcome, Program, Rejection};
 use sursum_core::search::SearchIndex;
-use sursum_core::slides::SlideRules;
+use sursum_core::slides::{SlideRules, compile_song};
 use sursum_core::versions::VersionId;
 use sursum_protocol::{
     ClientId, CmdOutcome, Command, Deck, DeckId, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide,
@@ -791,6 +791,11 @@ impl AppState {
             let command = Command::GoTo { item_id, slide_index: 0 };
             return self.run_program_command(actor, Rev(u32::MAX), &command);
         }
+        // Checked before the song is inserted: a refused command must leave the set as it was.
+        let has_slides = |song| !compile_song(song, &ItemId::from(""), None, self.rules).slides.is_empty();
+        if !self.songs.get(song_id).is_some_and(has_slides) {
+            return (CmdOutcome::Rejected { code: ErrorCode::NotFound }, false);
+        }
         match self.insert_song(song_id, anchor.as_ref()) {
             Ok(item_id) => {
                 // An explicit choice of the operator: never stale.
@@ -1094,6 +1099,12 @@ impl AppState {
             Ok((report, sets)) => {
                 for set in sets {
                     self.sets.upsert(set);
+                }
+                // A start without a stored choice would pick the newest set instead. Only with new
+                // sets: the stored choice may be another church's.
+                if !library.sets.is_empty() {
+                    let active = self.database.set_setting(ACTIVE_SET_KEY, &self.sets.active_id());
+                    let _ = stored(active, "the active set");
                 }
                 report
             }
@@ -1663,6 +1674,18 @@ mod tests {
     }
 
     #[test]
+    fn show_now_of_a_song_without_slides_is_refused_and_changes_nothing() {
+        let (_dir, mut state) = started();
+        let song_id = SongId::from("no-lyrics");
+        let (song, _) = editor::song_from_draft(&SongDraft::default(), song_id.clone(), None);
+        state.songs.insert(song_id.clone(), song);
+        let before = everything(&state);
+        let outcome = apply(&mut state, &Command::ShowNow { song_id });
+        assert_eq!(outcome, CmdOutcome::Rejected { code: ErrorCode::NotFound });
+        assert_eq!(everything(&state), before);
+    }
+
+    #[test]
     fn a_stored_set_change_is_kept_together_with_the_active_set() {
         let (_dir, mut state) = started();
         applied(&mut state, &Command::NewSet { name: "Środa".into(), date: None });
@@ -1687,6 +1710,28 @@ mod tests {
     }
 
     #[test]
+    fn the_set_active_after_an_import_is_still_active_after_a_restart() {
+        let mut library = sursum_formats::opensong::LibraryImport::default();
+        for name in ["Niedziela", "Środa"] {
+            let set = format!("<set name=\"{name}\"><slide_groups/></set>");
+            sursum_formats::opensong::add_set_file(&mut library, name, set.as_bytes());
+        }
+        // With the demo set still active, and with no set left.
+        for delete_demo in [false, true] {
+            let (dir, mut state) = started();
+            if delete_demo {
+                let demo = active_set(&state);
+                applied(&mut state, &Command::DeleteSet { set_id: demo });
+            }
+            assert_eq!(state.import(&library).sets, 2);
+            let active = active_set(&state);
+            drop(state);
+            let restarted = load(dir.path(), sursum_protocol::Installation::Screen);
+            assert_eq!(restarted.sets.active_id(), Some(&active), "demo set deleted: {delete_demo}");
+        }
+    }
+
+    #[test]
     fn after_choosing_another_church_and_back_the_active_set_is_the_one_a_start_picks() {
         let installation = sursum_protocol::Installation::Library;
         let (dir, mut state) = started_as(installation);
@@ -1701,6 +1746,7 @@ mod tests {
         // Gowarzewo has no sets yet: nothing is active there, and nothing is stored about it.
         applied(&mut state, &Command::UseChurch { church_id: gowarzewo });
         assert_eq!(state.sets.active_id(), None);
+        state.import(&sursum_formats::opensong::LibraryImport::default());
         applied(&mut state, &Command::UseChurch { church_id: tulce });
         assert_eq!(state.sets.active_id(), Some(&chosen));
         drop(state);

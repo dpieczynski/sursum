@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::http::HeaderMap;
-use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::stream::{FuturesUnordered, SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
-use sursum_protocol::{ClientId, ClientMsg, CmdOutcome, Command, ErrorCode, Role, ServerMsg};
+use sursum_protocol::{ClientId, ClientMsg, CmdOutcome, Command, ErrorCode, PowerAction, Role, ServerMsg};
 use tokio::sync::watch;
 
 use crate::BUILD_ID;
@@ -56,13 +56,16 @@ impl Control<'_> {
         if !self.guard.allows() {
             return CmdOutcome::Rejected { code: ErrorCode::Forbidden };
         }
-        if let Command::DisplayPower { action } = cmd {
-            return match self.guard.power.run(action).await {
-                Ok(()) => CmdOutcome::Applied { rev: self.state.remote.borrow().rev },
-                Err(error) => CmdOutcome::Rejected { code: error.code() },
-            };
-        }
         self.state.command(self.client_id.clone(), base_rev, cmd).await
+    }
+
+    /// Switches the display and words the answer to command `seq`.
+    async fn switch_display(&self, seq: u32, action: PowerAction) -> ServerMsg {
+        let outcome = match self.guard.power.run(action).await {
+            Ok(()) => CmdOutcome::Applied { rev: self.state.remote.borrow().rev },
+            Err(error) => CmdOutcome::Rejected { code: error.code() },
+        };
+        ServerMsg::CmdResult { seq, outcome }
     }
 }
 
@@ -148,8 +151,12 @@ async fn forward_loop<T: Clone + Serialize>(
     // Only what the client sends moves the deadline: a hung client (socket open, page dead)
     // must count as gone even while snapshots keep flowing to it, so the screen guard can act.
     let mut deadline = tokio::time::Instant::now() + IDLE_TIMEOUT;
+    // The pending power command, at most one: a display may take seconds to answer, and the
+    // session must not wait for it.
+    let mut power = FuturesUnordered::new();
     loop {
         tokio::select! {
+            Some(reply) = power.next() => send(sender, &reply).await?,
             Some(()) = revoked(&mut revocations) => {
                 if control.as_ref().is_some_and(|control| !control.guard.allows()) {
                     return Err("device revoked");
@@ -165,6 +172,17 @@ async fn forward_loop<T: Clone + Serialize>(
                 deadline = tokio::time::Instant::now() + IDLE_TIMEOUT;
                 let reply = match (message, &control) {
                     (ClientMsg::Ping, _) => Some(ServerMsg::Pong),
+                    (ClientMsg::Cmd { seq, cmd: Command::DisplayPower { action }, .. }, Some(control))
+                        if control.guard.allows() =>
+                    {
+                        if power.is_empty() {
+                            power.push(control.switch_display(seq, action));
+                            None
+                        } else {
+                            let outcome = CmdOutcome::Rejected { code: ErrorCode::DisplayBusy };
+                            Some(ServerMsg::CmdResult { seq, outcome })
+                        }
+                    }
                     (ClientMsg::Cmd { seq, base_rev, cmd }, Some(control)) => {
                         let outcome = control.run(base_rev, cmd).await;
                         Some(ServerMsg::CmdResult { seq, outcome })

@@ -107,24 +107,12 @@ expression: "(draft, preview, outcomes)"
     },
     "warnings": [
       {
-        "line": 1,
-        "code": "lines_before_first_section",
-        "detail": ""
-      },
-      {
+        "file": "",
         "line": 7,
-        "code": "duplicate_section",
-        "detail": "V1"
-      },
-      {
-        "line": null,
-        "code": "unknown_section_in_order",
-        "detail": "V9"
-      },
-      {
-        "line": null,
-        "code": "other",
-        "detail": "something else"
+        "code": {
+          "kind": "duplicate_section",
+          "section": "V1"
+        }
       }
     ]
   },

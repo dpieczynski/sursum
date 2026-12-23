@@ -245,22 +245,9 @@ fn build_deck(item_id: &ItemId, title: &str, slides: Vec<Slide>) -> Deck {
     Deck { deck_id, item_id: item_id.clone(), title: title.to_owned(), slides }
 }
 
-/// A short, stable hash of everything that affects how the deck looks.
+/// A short hash of the whole content: what the screen draws and what the remote names.
 fn content_id(title: &str, slides: &[Slide]) -> DeckId {
-    let mut hasher = Sha256::new();
-    hasher.update(title.as_bytes());
-    hasher.update([0]);
-    for slide in slides {
-        hasher.update(slide.key.0.as_bytes());
-        hasher.update([0]);
-        let body = match &slide.body {
-            SlideBody::Lyrics { lines } | SlideBody::Text { lines, .. } => lines.join("\n"),
-            SlideBody::Image { asset_id } => asset_id.0.clone(),
-        };
-        hasher.update(body.as_bytes());
-        hasher.update([0]);
-    }
-    let digest = hasher.finalize();
+    let digest = Sha256::digest(format!("{title:?}{slides:?}"));
     let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
     DeckId(hex)
 }
@@ -368,6 +355,10 @@ mod tests {
         assert_eq!(id(&a), id(&b));
         b.verses[0].blocks[0].lines[0] = Line::text("zmiana");
         assert_ne!(id(&a), id(&b));
+        // A renamed section shows the same lyrics, but the remote names it differently.
+        let mut renamed = a.clone();
+        renamed.verses[0].label = Some("Start".to_owned());
+        assert_ne!(id(&a), id(&renamed));
     }
 
     #[test]

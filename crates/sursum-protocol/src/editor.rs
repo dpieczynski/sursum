@@ -35,32 +35,8 @@ pub struct DraftPreview {
     /// The screen layout `fit` was chosen for. The editor draws the preview in it, so a preview
     /// answered just before a recalibration never shows its size in the new, other rectangle.
     pub layout: ScreenLayout,
-    pub warnings: Vec<MarkupWarning>,
-}
-
-/// A problem in the editor's text, as a code the remote puts into words (in its language).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MarkupWarning {
-    /// 1-based line of the editor's text, if the problem is on one line.
-    pub line: Option<u32>,
-    pub code: MarkupWarningCode,
-    /// The section or character involved, e.g. `V9`.
-    #[serde(default)]
-    pub detail: String,
-}
-
-/// What kind of problem a [`MarkupWarning`] is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MarkupWarningCode {
-    /// Text before the first `[section]`; it became verse 1.
-    LinesBeforeFirstSection,
-    /// The same `[section]` twice; the second was appended to the first.
-    DuplicateSection,
-    /// The order names a section that does not exist; it was skipped.
-    UnknownSectionInOrder,
-    /// Anything else (rare; the detail says what).
-    Other,
+    /// Problems in the draft's text; their `file` is empty.
+    pub warnings: Vec<ImportProblem>,
 }
 
 /// What an import of songs did.
@@ -81,12 +57,12 @@ pub struct ImportReport {
     pub problems: Vec<ImportProblem>,
 }
 
-/// One problem an import met: where, and what (as a code with its data, so the remote can word
-/// it in its language).
+/// One problem an import (or the editor's preview) met: where, and what (as a code with its
+/// data, so the remote can word it in its language).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportProblem {
     /// The file in the OpenSong folder: a song's path inside `Songs/` (e.g. `Maryjne/Barka`) or
-    /// `Sets/<name>`. Empty for a problem with the whole import.
+    /// `Sets/<name>`. Empty for a problem with the whole import or in the editor's text.
     pub file: String,
     /// 1-based line of the song's lyrics, if the problem is on one line.
     #[serde(default)]

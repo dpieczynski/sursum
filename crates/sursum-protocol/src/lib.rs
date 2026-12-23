@@ -18,9 +18,8 @@ mod update;
 
 pub use backup::{BackupSummary, RestoreOutcome, RestoreRefusal};
 pub use editor::{
-    DraftPreview, ImportProblem, ImportProblemCode, ImportReport, KeepVersion, MarkupWarning,
-    MarkupWarningCode, MergeReport, SaveOutcome, SetVersionItem, SetVersionView, SetVersions, SongDraft,
-    SongVersionView, SongVersions,
+    DraftPreview, ImportProblem, ImportProblemCode, ImportReport, KeepVersion, MergeReport, SaveOutcome,
+    SetVersionItem, SetVersionView, SetVersions, SongDraft, SongVersionView, SongVersions,
 };
 pub use ids::{AssetId, ChurchId, ClientId, DeckId, ItemId, Rev, ServerId, SetId, SlideKey, SongId};
 pub use layout::{

@@ -866,7 +866,7 @@ pub fn import_lines(report: &sursum_protocol::ImportReport) -> Vec<String> {
     lines
 }
 
-/// One import problem in Polish, after the file (and line) it is in, e.g.
+/// One problem of an import or the editor's text in Polish, after the file and line it is in, e.g.
 /// "Barka, linia 3: sekcja [V1] występuje dwa razy – połączono".
 pub fn import_problem(problem: &sursum_protocol::ImportProblem) -> String {
     use sursum_protocol::ImportProblemCode as Code;
@@ -903,7 +903,8 @@ pub fn import_problem(problem: &sursum_protocol::ImportProblem) -> String {
         Code::StorageFailed => "nie udało się zapisać – import niczego nie zmienił".to_owned(),
     };
     match (problem.file.as_str(), problem.line) {
-        ("", _) => what,
+        ("", None) => what,
+        ("", Some(line)) => format!("{} {line}: {what}", pl(Msg::Line)),
         (file, Some(line)) => format!("{file}, {} {line}: {what}", pl(Msg::Line).to_lowercase()),
         (file, None) => format!("{file}: {what}"),
     }
@@ -1051,6 +1052,15 @@ mod tests {
         let failed =
             ImportProblem { file: String::new(), line: None, code: ImportProblemCode::StorageFailed };
         assert_eq!(import_problem(&failed), "nie udało się zapisać – import niczego nie zmienił");
+        let typed = ImportProblem {
+            file: String::new(),
+            line: Some(1),
+            code: ImportProblemCode::UnexpectedLineStart { character: '1' },
+        };
+        assert_eq!(
+            import_problem(&typed),
+            "Linia 1: linia zaczyna się od „1” zamiast spacji – zostaje jako tekst"
+        );
     }
 
     #[test]

@@ -284,8 +284,8 @@ fn push_problem(report: &mut ImportReport, problem: ImportProblem) {
     }
 }
 
-/// A warning about a song or set file, as the report carries it.
-fn file_problem(path: &str, warning: &Warning) -> ImportProblem {
+/// A warning about a song or set file (or, with an empty `path`, the editor's text), as a code.
+pub(crate) fn file_problem(path: &str, warning: &Warning) -> ImportProblem {
     let code = match &warning.kind {
         WarningKind::LinesBeforeFirstSection => ImportProblemCode::LinesBeforeFirstSection,
         WarningKind::UnexpectedLineStart(character) => {

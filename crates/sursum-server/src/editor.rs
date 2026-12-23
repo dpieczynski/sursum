@@ -6,12 +6,11 @@ use sursum_core::fit::{Typeface, fit_deck};
 use sursum_core::model::{Song, SongbookEntry};
 use sursum_core::slides::{SlideRules, compile_song};
 use sursum_formats::opensong::{
-    Warning, WarningKind, editor_markup, lyrics_markup, markup_for_editor, parse_lyrics, parse_presentation,
-    presentation_markup,
+    editor_markup, lyrics_markup, markup_for_editor, parse_lyrics, parse_presentation, presentation_markup,
 };
-use sursum_protocol::{
-    DraftPreview, ItemId, MarkupWarning, MarkupWarningCode, ScreenLayout, SongDraft, SongId,
-};
+use sursum_protocol::{DraftPreview, ImportProblem, ItemId, ScreenLayout, SongDraft, SongId};
+
+use crate::import::file_problem;
 
 /// Songbook name used for numbers entered in the editor when the song had none before.
 const DEFAULT_SONGBOOK: &str = "Śpiewnik parafialny";
@@ -30,7 +29,7 @@ pub fn draft_of(song: &Song, version: &sursum_core::versions::VersionId) -> Song
 
 /// Builds a song from a draft. Fields the editor does not show (authors, other titles,
 /// imported extras) are kept from `existing`. Returns the song and the markup warnings.
-pub fn song_from_draft(draft: &SongDraft, id: SongId, existing: Option<&Song>) -> (Song, Vec<MarkupWarning>) {
+pub fn song_from_draft(draft: &SongDraft, id: SongId, existing: Option<&Song>) -> (Song, Vec<ImportProblem>) {
     let converted = editor_markup(&draft.lyrics);
     let parsed = parse_lyrics(&converted.markup);
     // The order typed in "Kolejność" wins; else the one implied by repeated refrains.
@@ -40,7 +39,8 @@ pub fn song_from_draft(draft: &SongDraft, id: SongId, existing: Option<&Song>) -
         draft.presentation.clone()
     };
     let (verse_order, order_warnings) = parse_presentation(&order, &parsed.names);
-    let warnings = parsed.warnings.iter().chain(&order_warnings).map(markup_warning).collect();
+    let warnings =
+        parsed.warnings.iter().chain(&order_warnings).map(|warning| file_problem("", warning)).collect();
 
     let mut song = existing.cloned().unwrap_or_else(|| Song {
         id: id.clone(),
@@ -71,20 +71,6 @@ pub fn song_from_draft(draft: &SongDraft, id: SongId, existing: Option<&Song>) -
     (song, warnings)
 }
 
-/// A parser warning as the remote gets it. Line numbers of plain text are not reported (the
-/// converted markup has extra header lines), so a warning without a line is the safe choice.
-fn markup_warning(warning: &Warning) -> MarkupWarning {
-    let (code, detail) = match &warning.kind {
-        WarningKind::LinesBeforeFirstSection => (MarkupWarningCode::LinesBeforeFirstSection, String::new()),
-        WarningKind::DuplicateSection(name) => (MarkupWarningCode::DuplicateSection, name.clone()),
-        WarningKind::UnknownSectionInPresentation(name) => {
-            (MarkupWarningCode::UnknownSectionInOrder, name.clone())
-        }
-        other => (MarkupWarningCode::Other, other.to_string()),
-    };
-    MarkupWarning { line: warning.line.and_then(|line| u32::try_from(line).ok()), code, detail }
-}
-
 /// The slides a draft produces, with their text fitted to the screen's `layout`.
 pub fn preview(draft: &SongDraft, layout: &ScreenLayout, typeface: &Typeface) -> DraftPreview {
     let (song, warnings) = song_from_draft(draft, SongId::from("preview"), None);
@@ -106,6 +92,8 @@ pub fn validation_error(song: &Song) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use sursum_protocol::ImportProblemCode;
+
     use super::*;
 
     fn draft(lyrics: &str) -> SongDraft {
@@ -185,10 +173,15 @@ mod tests {
         let mut with_typo = draft("[V1]\n zwrotka");
         with_typo.presentation = "V1 V9".into();
         let warnings = preview(&with_typo).warnings;
-        assert_eq!(
-            (warnings[0].code, warnings[0].detail.as_str()),
-            (MarkupWarningCode::UnknownSectionInOrder, "V9")
-        );
+        let code = ImportProblemCode::UnknownSectionInOrder { section: "V9".into() };
+        assert_eq!(warnings, [ImportProblem { file: String::new(), line: None, code }]);
+
+        // A line starting with a digit is not lyrics before the first section.
+        let mut numbered = draft("1 pierwsza\n[V2]\n druga");
+        numbered.presentation = String::new();
+        let codes: Vec<_> = preview(&numbered).warnings.into_iter().map(|warning| warning.code).collect();
+        let digit = ImportProblemCode::UnexpectedLineStart { character: '1' };
+        assert_eq!(codes, [digit, ImportProblemCode::LinesBeforeFirstSection]);
     }
 
     #[test]

@@ -1395,6 +1395,32 @@ async fn the_remote_switches_a_pjlink_projector_on_and_sees_its_state() {
 }
 
 #[tokio::test]
+async fn a_silent_projector_does_not_hold_up_the_remotes_other_commands_or_snapshots() {
+    use sursum_protocol::{ErrorCode, PowerAction};
+    // Connections are accepted (by the backlog) and never answered.
+    let projector = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let server = start_with_projector(dir.path(), "tajne", projector.local_addr().unwrap()).await;
+    let mut remote = connect(&server, Role::Remote, "organist").await;
+    let mut other = connect(&server, Role::Remote, "sacristan").await;
+    let turn_on = Command::DisplayPower { action: PowerAction::On };
+    send(&mut remote, &ClientMsg::Cmd { seq: 1, base_rev: Rev(0), cmd: turn_on.clone() }).await;
+
+    let meanwhile = async {
+        let second = command(&mut remote, 2, Rev(0), turn_on).await;
+        assert_eq!(second, CmdOutcome::Rejected { code: ErrorCode::DisplayBusy });
+        let next = command(&mut remote, 3, Rev(u32::MAX), Command::Next).await;
+        assert!(matches!(next, CmdOutcome::Applied { .. }), "{next:?}");
+        command(&mut other, 1, Rev(0), Command::SetOverlay { overlay: Overlay::Black }).await;
+        remote_state_where(&mut remote, |state| state.program.overlay == Overlay::Black).await;
+    };
+    tokio::time::timeout(Duration::from_secs(1), meanwhile)
+        .await
+        .expect("the session waits for the projector");
+    server.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn without_power_control_the_remote_is_told_so() {
     use sursum_protocol::{DisplayPowerState, ErrorCode, PowerAction};
     let dir = tempfile::tempdir().unwrap();
