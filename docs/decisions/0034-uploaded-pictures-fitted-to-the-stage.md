@@ -18,7 +18,7 @@ The server fits a picture a remote uploads (`POST /api/assets`) to the stage bef
   is decoded, turned upright, scaled to fit within 1920×1080 with its aspect kept (never enlarged)
   and encoded again. Any other picture keeps its bytes and so its id.
 - **Scaling.** Catmull-Rom: sharp, and without the platform's `sin` (Lanczos), so one build gives
-  the same bytes and id on the Pi and on a PC. Transparent 8-bit pictures are scaled premultiplied,
+  the same bytes and id on the Pi and on a PC. Transparent 8-bit colour pictures are scaled premultiplied,
   so the colour of invisible pixels leaves no halo around a logo.
 - **Format.** PNG for a PNG or a picture with an alpha channel, else JPEG at quality 90. The colour
   profile is kept, except a CMYK picture's (its pixels are RGB once decoded). EXIF is dropped, so a
