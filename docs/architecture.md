@@ -29,8 +29,8 @@ Windows, WebKitGTK 6.0 on Linux). Songs travel to the church as a `.sursum` file
 
 ## Crates and apps (ADR 0014)
 
-Everything is Rust. The remote is Leptos 0.8 CSR compiled to WebAssembly with Trunk; the screen
-is a native program (ADR 0032).
+Everything is Rust except the Android launcher (below). The remote is Leptos 0.8 CSR compiled to
+WebAssembly with Trunk; the screen is a native program (ADR 0032).
 
 | Crate | Role | Targets |
 |---|---|---|
@@ -113,6 +113,17 @@ Three views as tabs: **Msza** (`apps/remote/src/live/`), **Zestaw** (`sets/`, `e
 on screen, slides, controls) never moves; narrow screens show a live strip in the other views.
 Everything shown is derived from `RemoteState` (`live/info.rs` only puts it into words); shared
 parts (sheet, toast, banner, hold button, PIN field) are in `ui/`.
+
+## The Android launcher (ADRs 0028, 0029; a spike)
+
+`android/` is a small app in plain Java without libraries. It finds the device by DNS-SD
+(`_sursum._tcp`, announced by the image through Avahi) or takes a typed address, opens
+`http://<device>/remote/` in a full-screen WebView and keeps the tablet's screen on. When the device
+gets a new address, it moves the pairing cookie there after the device has proved that it
+holds this pairing (ADR 0028). It has no domain logic, and the remote works in a browser without it. `just android`
+builds it in a container; CI does not. Both ADRs are proposed until the checklist in
+[android/README.md](../android/README.md) has passed on a parish tablet; downloads do not work on
+Android 17 yet.
 
 ## The screen (ADR 0032)
 

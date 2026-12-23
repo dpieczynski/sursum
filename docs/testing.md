@@ -1,6 +1,7 @@
 # Testing
 
-All tests are Rust; no Node or Python is needed.
+All tests are Rust, except the Android launcher's JVM unit tests, which `just android` runs in its
+container; no Node or Python is needed.
 
 | Command | Runs |
 |---|---|
