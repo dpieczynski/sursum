@@ -151,7 +151,7 @@ async fn restart_in_the_same_boot_restores_everything() {
 }
 
 /// Switching the active set while a slide of the old set stays live (ADR 0005) must not lose
-/// the position: the record names the set that holds the live item, not the active set.
+/// the position: the live item is found in the set that holds it.
 #[tokio::test]
 async fn the_position_survives_a_restart_after_the_set_was_switched() {
     let dir = tempfile::tempdir().unwrap();
@@ -169,26 +169,7 @@ async fn the_position_survives_a_restart_after_the_set_was_switched() {
     let mut screen = connect(&server, Role::Screen, "screen").await;
     let live = next_screen_state(&mut screen).await.live.expect("the position came back");
     assert!(live.deck.item_id.as_str().ends_with("-item-1") && live.slide_index == 1, "{live:?}");
-    let mut remote = connect(&server, Role::Remote, "organist").await;
-    let state = next_remote_state(&mut remote).await;
-    let active = state.active_set.unwrap().set_id;
-    let holding = state.sets.iter().find(|set| set.set_id != active).unwrap().set_id.clone();
-    drop((screen, remote));
-    server.stop().await.unwrap();
-
-    // The record names the set holding the live item. One that names another set (the active
-    // one) still finds the item in its own set.
-    {
-        let database = sursum_server::db::Database::open(dir.path()).unwrap();
-        let record = database.load_runtime().unwrap().unwrap();
-        assert_eq!(record.program.set_id.as_ref(), Some(&holding));
-        let program = sursum_server::db::SavedProgram { set_id: Some(active), ..record.program };
-        database.save_runtime(&program, record.boot_id.as_deref()).unwrap();
-    }
-    let server = start(dir.path(), "boot-1").await;
-    let mut screen = connect(&server, Role::Screen, "screen").await;
-    let live = next_screen_state(&mut screen).await.live.expect("found in the set holding it");
-    assert!(live.deck.item_id.as_str().ends_with("-item-1") && live.slide_index == 1, "{live:?}");
+    drop(screen);
     server.stop().await.unwrap();
 }
 

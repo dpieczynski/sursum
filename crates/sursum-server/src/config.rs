@@ -119,12 +119,6 @@ impl Config {
         if let Some(hosts) = file.allowed_hosts {
             self.allowed_hosts = hosts;
         }
-        if file.screen_profile.is_some() {
-            // Read before 2026-11-19; the calibration panel is the only source now.
-            tracing::warn!(
-                "config.toml: [screen_profile] is ignored; set the screen in the remote's calibration panel"
-            );
-        }
         if let Some(transition_ms) = file.transition_ms {
             self.transition_ms = transition_ms;
         }
@@ -148,9 +142,6 @@ struct FileConfig {
     listen: Option<SocketAddr>,
     allowed_origins: Option<Vec<String>>,
     allowed_hosts: Option<Vec<String>>,
-    /// No longer read (the calibration panel stores the profile); accepted so an old file
-    /// does not stop the server.
-    screen_profile: Option<toml::Table>,
     transition_ms: Option<u32>,
     allow_public_clients: Option<bool>,
     display_power: Option<DisplayPowerConfig>,
@@ -228,19 +219,10 @@ mod tests {
     }
 
     #[test]
-    fn file_overrides_defaults_and_an_old_screen_profile_is_ignored() {
+    fn file_overrides_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("config.toml"),
-            r#"
-listen = "127.0.0.1:9000"
-transition_ms = 0
-
-[screen_profile]
-safe_area = { top = 10, right = 10, bottom = 10, left = 10 }
-"#,
-        )
-        .unwrap();
+        let text = "listen = \"127.0.0.1:9000\"\ntransition_ms = 0\n";
+        std::fs::write(dir.path().join("config.toml"), text).unwrap();
         let config = Config::with_data_dir(dir.path()).load_file().unwrap();
         assert_eq!(config.listen.port(), 9000);
         assert_eq!(config.transition_ms, 0);
