@@ -235,14 +235,6 @@ async fn plain_text_becomes_slides_and_closing_asks_before_losing_it() -> anyhow
     .await
 }
 
-/// Opens the editor for a new song and types `text` into it.
-async fn type_new_song(remote: &WebDriver, text: &str) -> anyhow::Result<WebElement> {
-    remote.query(By::Css("[data-testid=new-song]")).first().await?.click().await?;
-    let lyrics = remote.query(By::Css("[data-testid=editor-lyrics]")).first().await?;
-    lyrics.send_keys(text).await?;
-    Ok(lyrics)
-}
-
 /// Answers the discard question with "Wróć do edycji" and checks that the text survived.
 async fn keep_editing(remote: &WebDriver, lyrics: &WebElement, text: &str) -> anyhow::Result<()> {
     let ask = remote.query(By::Css("[data-testid=discard]")).first().await.context("no question")?;
@@ -257,7 +249,7 @@ async fn keep_editing(remote: &WebDriver, lyrics: &WebElement, text: &str) -> an
 
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
-async fn a_tab_tap_asks_before_losing_the_text_in_the_editor() -> anyhow::Result<()> {
+async fn a_tab_tap_or_back_asks_before_losing_the_text_in_the_editor() -> anyhow::Result<()> {
     with_sets(async |_, _, remote| {
         let editor_closed = || async { remote.find(By::Css(".editor")).await.is_err() };
         // Nothing typed: the tab opens at once, also the one the editor was opened from.
@@ -266,23 +258,11 @@ async fn a_tab_tap_asks_before_losing_the_text_in_the_editor() -> anyhow::Result
         open_tab(remote, "zestaw").await?;
         wait_until(Duration::from_secs(5), editor_closed).await.context("an empty editor stayed")?;
 
-        let lyrics = type_new_song(remote, "Pierwsza zwrotka").await?;
+        remote.query(By::Css("[data-testid=new-song]")).first().await?.click().await?;
+        let lyrics = remote.query(By::Css("[data-testid=editor-lyrics]")).first().await?;
+        lyrics.send_keys("Pierwsza zwrotka").await?;
         open_tab(remote, "ustawienia").await?;
         keep_editing(remote, &lyrics, "Pierwsza zwrotka").await?;
-        open_tab(remote, "ustawienia").await?;
-        remote.query(By::Css("[data-testid=discard-confirm]")).first().await?.click().await?;
-        wait_until(Duration::from_secs(5), editor_closed).await.context("the editor stayed")?;
-        remote.query(By::Css("[data-testid=calibrate]")).first().await.context("not the tapped tab")?;
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-#[ignore = "needs a WebDriver server (just e2e)"]
-async fn back_asks_before_losing_the_text_in_the_editor() -> anyhow::Result<()> {
-    with_sets(async |_, _, remote| {
-        let lyrics = type_new_song(remote, "Pierwsza zwrotka").await?;
         remote.back().await?;
         keep_editing(remote, &lyrics, "Pierwsza zwrotka").await?;
         // Back past the first view leaves the page. WebDriver accepts the browser's own question
@@ -293,6 +273,10 @@ async fn back_asks_before_losing_the_text_in_the_editor() -> anyhow::Result<()> 
                       return event.returnValue;";
         let asks = remote.execute(script, Vec::new()).await?;
         anyhow::ensure!(asks.json().as_str() == Some("unsaved"), "leaving the page loses the text");
+        open_tab(remote, "ustawienia").await?;
+        remote.query(By::Css("[data-testid=discard-confirm]")).first().await?.click().await?;
+        wait_until(Duration::from_secs(5), editor_closed).await.context("the editor stayed")?;
+        remote.query(By::Css("[data-testid=calibrate]")).first().await.context("not the tapped tab")?;
         Ok(())
     })
     .await

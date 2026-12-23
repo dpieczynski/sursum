@@ -602,6 +602,14 @@ async fn an_idle_remote_returns_to_the_pairing_form_when_revoked() -> anyhow::Re
             remote.find(By::Css("[data-testid=status-connected]")).await.is_ok()
         })
         .await?;
+        // Unsaved text must not hold the reload with the browser's question. WebDriver may answer
+        // that unseen, so the page writes down whether it was asked.
+        open_tab(remote, "zestaw").await?;
+        remote.query(By::Css("[data-testid=new-song]")).first().await?.click().await?;
+        remote.query(By::Css("[data-testid=editor-lyrics]")).first().await?.send_keys("Zwrotka").await?;
+        let record = "addEventListener('beforeunload', event =>
+                          sessionStorage.setItem('asked', event.defaultPrevented || !!event.returnValue))";
+        remote.execute(record, Vec::new()).await?;
         // Another device revokes this tablet while nobody touches it: no command is sent, so the
         // remote never hears `Forbidden` and has to notice from the refused reconnects.
         let office = server.pair("office", "246813").await?;
@@ -609,6 +617,8 @@ async fn an_idle_remote_returns_to_the_pairing_form_when_revoked() -> anyhow::Re
         let pin =
             remote.query(By::Css(".pairing .pin")).wait(Duration::from_secs(15), Duration::from_millis(250));
         pin.first().await?.wait_until().displayed().await?;
+        let asked = remote.execute("return sessionStorage.getItem('asked')", Vec::new()).await?;
+        anyhow::ensure!(asked.json().as_str() == Some("false"), "the remote's own reload asked: {asked:?}");
         Ok(())
     })
     .await

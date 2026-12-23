@@ -79,9 +79,9 @@ pub fn Editor(
             close();
         }
     });
-    // Leaving the page (back past the first view, a reload): the browser asks.
+    // Leaving the page (back past the first view, the operator's reload): the browser asks.
     let leaving = window_event_listener(ev::beforeunload, move |event| {
-        if dirty() {
+        if dirty() && !crate::RELOADING.get() {
             event.set_return_value("unsaved");
         }
     });

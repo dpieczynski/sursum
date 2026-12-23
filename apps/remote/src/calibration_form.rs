@@ -70,6 +70,11 @@ fn zone_row(
         });
         event_target::<HtmlInputElement>(&event).set_checked(masked);
     };
+    let name = zone.name.clone();
+    let rename = move |event: leptos::ev::Event| {
+        edit(|zone, value| zone.name = value.to_owned(), event_target_value(&event));
+        event_target::<HtmlInputElement>(&event).set_value(&name);
+    };
     let rect = zone.rect;
     view! {
         <div class="calibration-row" class:selected=move || selected.get() == index>
@@ -80,15 +85,7 @@ fn zone_row(
                 prop:checked=move || selected.get() == index
                 on:change=move |_| selected.set(index)
             />
-            <input
-                class="zone-name"
-                type="text"
-                prop:value=zone.name
-                on:change=move |event| edit(
-                    |zone, value| zone.name = value.to_owned(),
-                    event_target_value(&event),
-                )
-            />
+            <input class="zone-name" type="text" prop:value=zone.name on:change=rename />
             {number_field("x", rect.x, max_offset(SCENE_WIDTH, rect.width), move |value| edit(set_x, value))}
             {number_field(
                 "y",

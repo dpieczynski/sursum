@@ -234,8 +234,15 @@ fn reload_when_unpaired(status: RwSignal<sursum_client::Status>) {
     });
 }
 
+thread_local! {
+    /// Set once the remote reloads itself, so that the editor's "leave the page?" question does
+    /// not hold it on a server that no longer talks to it.
+    pub(crate) static RELOADING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Reloads the page (a new server build, or data replaced from a backup).
 pub(crate) fn reload() {
+    RELOADING.set(true);
     if let Some(window) = web_sys::window() {
         let _ = window.location().reload();
     }
