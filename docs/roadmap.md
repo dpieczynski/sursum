@@ -37,6 +37,9 @@ updates stay.
   library; [opensong-format.md](opensong-format.md) lists what is still ⚠ (numbered lines, `_` and
   `-`, set files, old encodings).
 - [ ] One `.sursum` round trip between both devices and the Windows program.
+- [ ] A trial run on the pilot Pi after its clean start: a whole pretend service from the tablet, with
+  a set prepared on a laptop. Write down everything that surprises the operator. Kill the server once
+  with a slide shown and time its return (the goal is under "On the pilot Pi" below).
 
 ### In both churches (M1, M4)
 
