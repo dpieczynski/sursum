@@ -11,6 +11,7 @@ use sursum_protocol::{
 
 use crate::api::{get_json, post_json};
 use crate::messages::{Msg, pl, song_version_details, songs_to_review};
+use crate::search::Search;
 use crate::ui::{Sheet, Toasts};
 
 /// "Pieśni do przejrzenia: 2", shown only while there are some; opens the list.
@@ -32,11 +33,11 @@ pub fn ReviewLine(state: RwSignal<Option<RemoteState>>) -> impl IntoView {
 /// The songs waiting for review; tapping one opens the comparison.
 #[component]
 fn ReviewList(open: RwSignal<bool>) -> impl IntoView {
-    let songs = RwSignal::new(None::<Vec<SongSummary>>);
+    let songs = RwSignal::new(Search::Idle);
     let reviewing = RwSignal::new(None::<SongId>);
     let load = move || {
         leptos::task::spawn_local(async move {
-            songs.set(Some(get_json::<Vec<SongSummary>>("/api/songs/review").await.unwrap_or_default()));
+            songs.set(get_json("/api/songs/review").await.map_or(Search::Failed, Search::Found));
         });
     };
     load();
@@ -48,13 +49,15 @@ fn ReviewList(open: RwSignal<bool>) -> impl IntoView {
         }
         closed
     });
-    let rows = move || {
-        let songs = songs.get().unwrap_or_default();
-        if songs.is_empty() {
-            return view! { <p class="hint">{pl(Msg::NothingToReview)}</p> }.into_any();
+    let rows = move || match songs.get() {
+        Search::Found(songs) if songs.is_empty() => {
+            view! { <p class="hint">{pl(Msg::NothingToReview)}</p> }.into_any()
         }
-        let rows = songs.into_iter().map(|song| review_row(song, reviewing)).collect_view();
-        view! { <ul class="search-results">{rows}</ul> }.into_any()
+        Search::Found(songs) => {
+            let rows = songs.into_iter().map(|song| review_row(song, reviewing)).collect_view();
+            view! { <ul class="search-results">{rows}</ul> }.into_any()
+        }
+        other => other.notice().map(|notice| view! { <p class="hint">{pl(notice)}</p> }).into_any(),
     };
     let comparison = move || reviewing.get().map(|song_id| view! { <Comparison song_id open=reviewing /> });
     view! {

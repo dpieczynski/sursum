@@ -317,6 +317,22 @@ async fn a_song_changed_in_two_places_is_reviewed_and_one_version_kept() -> anyh
         open_tab(remote, "zestaw").await?;
         let line = remote.query(By::Css("[data-testid=review-line]")).first().await?;
         anyhow::ensure!(shown_text(&line).await?.contains("1"), "one song to review");
+
+        // While the list loads, and when it cannot be loaded, nothing says it is empty.
+        let hold = "window.realFetch = window.fetch;
+                    window.fetch = () => new Promise((_, reject) => { window.failFetch = reject; });";
+        remote.execute(hold, Vec::new()).await?;
+        line.click().await?;
+        let list = remote.query(By::Css("[data-testid=review-list]")).first().await?;
+        anyhow::ensure!(!shown_text(&list).await?.contains("Nie ma pieśni"), "empty while loading");
+        remote.execute("window.failFetch(); window.fetch = window.realFetch;", Vec::new()).await?;
+        wait_until(Duration::from_secs(5), || async {
+            shown_text(&list).await.is_ok_and(|text| text.contains("Nie udało się"))
+        })
+        .await
+        .context("the failure was not reported")?;
+        list.find(By::Css(".sheet-header .btn")).await?.click().await?;
+
         line.click().await?;
         remote.query(By::Css("[data-testid=review-song]")).first().await?.click().await?;
         let compare = remote.query(By::Css("[data-testid=review-compare]")).first().await?;
