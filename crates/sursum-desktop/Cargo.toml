@@ -32,8 +32,8 @@ webkit6 = "0.6.1"
 
 # The window: WebView2, the Edge engine built into Windows.
 [target.'cfg(windows)'.dependencies]
-tao = { version = "0.37.2", default-features = false, features = ["rwh_06"] }
-wry = { version = "0.57.2", default-features = false }
+tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58.2", default-features = false }
 # The error type wry wraps WebView2's in; tells "no WebView2 Runtime" from other failures. Must be
 # the version wry uses.
 webview2-com = "0.39.1"

@@ -57,7 +57,8 @@ server is small: about 100 lines per platform pair, no new logic.
 
 ## Consequences
 - `cargo deny` cannot see that `tao`'s GTK 3 dependencies are never compiled (we use `tao` on
-  Windows only): one advisory exception (RUSTSEC-2024-0370) with that reason in `deny.toml`.
+  Windows only): one advisory exception (RUSTSEC-2024-0370) with that reason in `deny.toml`
+  (gone since `tao` 0.38, 2026-12-23).
 - The devcontainer and CI need the GTK 4 and WebKitGTK 6.0 development packages; without them
   `cargo clippy --workspace` fails on Linux.
 - The web view keeps its own data (storage, cache); it must get a folder of its own beside the
