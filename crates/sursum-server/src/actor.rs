@@ -15,7 +15,7 @@ use sursum_core::layout;
 use sursum_core::model::{ItemKind, ServiceSet, SetItem, Song};
 use sursum_core::program::{Context, Live, Outcome, Program, Rejection};
 use sursum_core::search::SearchIndex;
-use sursum_core::slides::SlideRules;
+use sursum_core::slides::{SlideRules, compile_song};
 use sursum_core::versions::VersionId;
 use sursum_protocol::{
     ClientId, CmdOutcome, Command, Deck, DeckId, DisplayPowerState, EndOfItem, ErrorCode, ItemId, LiveSlide,
@@ -790,6 +790,11 @@ impl AppState {
         if let Some(item_id) = self.occurrence_of(song_id, anchor.as_ref()) {
             let command = Command::GoTo { item_id, slide_index: 0 };
             return self.run_program_command(actor, Rev(u32::MAX), &command);
+        }
+        // Checked before the song is inserted: a refused command must leave the set as it was.
+        let has_slides = |song| !compile_song(song, &ItemId::from(""), None, self.rules).slides.is_empty();
+        if !self.songs.get(song_id).is_some_and(has_slides) {
+            return (CmdOutcome::Rejected { code: ErrorCode::NotFound }, false);
         }
         match self.insert_song(song_id, anchor.as_ref()) {
             Ok(item_id) => {
@@ -1660,6 +1665,18 @@ mod tests {
         applied(&mut state, &Command::UndoRemove);
         applied(&mut state, &Command::UndoDeleteSet);
         assert_eq!(state.database.load_sets().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn show_now_of_a_song_without_slides_is_refused_and_changes_nothing() {
+        let (_dir, mut state) = started();
+        let song_id = SongId::from("no-lyrics");
+        let (song, _) = editor::song_from_draft(&SongDraft::default(), song_id.clone(), None);
+        state.songs.insert(song_id.clone(), song);
+        let before = everything(&state);
+        let outcome = apply(&mut state, &Command::ShowNow { song_id });
+        assert_eq!(outcome, CmdOutcome::Rejected { code: ErrorCode::NotFound });
+        assert_eq!(everything(&state), before);
     }
 
     #[test]
