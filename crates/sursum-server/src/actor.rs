@@ -1100,6 +1100,9 @@ impl AppState {
                 for set in sets {
                     self.sets.upsert(set);
                 }
+                // A start without a stored choice would pick the newest set instead.
+                let active = self.database.set_setting(ACTIVE_SET_KEY, &self.sets.active_id());
+                let _ = stored(active, "the active set");
                 report
             }
             Err(error) => {
@@ -1701,6 +1704,28 @@ mod tests {
         let state = load(dir.path(), sursum_protocol::Installation::Screen);
         assert_eq!(state.sets.active_id(), None);
         assert!(state.remote_state().sets.is_empty());
+    }
+
+    #[test]
+    fn the_set_active_after_an_import_is_still_active_after_a_restart() {
+        let mut library = sursum_formats::opensong::LibraryImport::default();
+        for name in ["Niedziela", "Środa"] {
+            let set = format!("<set name=\"{name}\"><slide_groups/></set>");
+            sursum_formats::opensong::add_set_file(&mut library, name, set.as_bytes());
+        }
+        // With the demo set still active, and with no set left.
+        for delete_demo in [false, true] {
+            let (dir, mut state) = started();
+            if delete_demo {
+                let demo = active_set(&state);
+                applied(&mut state, &Command::DeleteSet { set_id: demo });
+            }
+            assert_eq!(state.import(&library).sets, 2);
+            let active = active_set(&state);
+            drop(state);
+            let restarted = load(dir.path(), sursum_protocol::Installation::Screen);
+            assert_eq!(restarted.sets.active_id(), Some(&active), "demo set deleted: {delete_demo}");
+        }
     }
 
     #[test]
