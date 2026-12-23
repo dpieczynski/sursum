@@ -39,7 +39,8 @@ asked for a full backup (2026-11-17).
 - One file brings a device back after a broken card or a mistake; the parish can keep it on the
   office computer. It contains the library, so it is shared only like the library file.
 - A backup from the other church can be restored too; it replaces everything (the `.sursum`
-  merge stays the way to share songs).
+  merge stays the way to share songs). Both file kinds were kept on purpose in the simplification
+  audit (2026-11-20): merging shares between places, restoring brings one device back exactly.
 - Pictures stay in the store even when the restored database no longer uses them. They are
   removed only on request (amendment below).
 - A restore during an update's trial is not guarded against: a rollback of that update would

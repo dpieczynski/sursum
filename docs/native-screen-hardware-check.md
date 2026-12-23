@@ -3,8 +3,7 @@
 Every item below passed on the pilot Pi 5 on 2026-12-03 and 2026-12-04 (results in ADR 0032,
 which was accepted then). Run it again on new hardware, or after a change to the screen, its
 unit or the kernel command line, with the TV (or the projector) on HDMI0. Nothing of it could be tried without the
-hardware. Write the results into the roadmap's T1 line and into ADR 0032 when accepting it, as was
-done for WPE (ADR 0027).
+hardware. Write the results into ADR 0032.
 
 ## Getting it onto the Pi
 

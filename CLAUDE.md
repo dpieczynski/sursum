@@ -10,8 +10,8 @@ first users (Tulce, Gowarzewo). License: GPL-3.0-or-later.
 
 Start of every session: read [docs/roadmap.md](docs/roadmap.md) (where we are) and skim
 [docs/decisions/](docs/decisions/) (what is already decided — do not re-litigate without a
-strong reason; if you have one, propose a new ADR). The roadmap's section S1 lists the simplification
-decisions of 2026-11-19; most are built, and its unchecked items are what is still open. A device has one update path, the system update
+strong reason; if you have one, propose a new ADR). The roadmap lists only open
+work; finished milestones have one line each there, the details are in the ADRs and git. A device has one update path, the system update
 (ADR 0022); application bundles are gone and do not come back. The planning document (Polish) is
 [docs/plan-2026-11.md](docs/plan-2026-11.md); roadmap and ADRs win where they differ.
 
@@ -83,7 +83,7 @@ decisions of 2026-11-19; most are built, and its unchecked items are what is sti
 
 Tests added/updated and passing (`just test`, `just e2e` when UI changes) · `cargo fmt`,
 `leptosfmt --check`, `clippy -D warnings` for native **and** `wasm32-unknown-unknown` · protocol
-JSON snapshots reviewed if types changed · roadmap checkbox updated · ADR added if a decision was
+JSON snapshots reviewed if types changed · roadmap updated (a finished item leaves it) · ADR added if a decision was
 made · commit message in English with sign-off (`-s`).
 
 ## Git

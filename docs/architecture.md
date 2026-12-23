@@ -48,7 +48,9 @@ is a native program (ADR 0032).
 Shared crates share data, drawing and the font, never domain logic.
 
 The server embeds the remote's `dist` with rust-embed (the screen is native and loads nothing
-over HTTP but pictures).
+over HTTP but pictures). The files are embedded uncompressed: brotli and gzip copies were built and
+removed on 2026-12-23, because the code cost more than a faster first load after an update (0.59
+instead of 1.68 MB over the LAN); afterwards the browser has them cached.
 
 ## Server state
 
@@ -159,7 +161,8 @@ rebinding) and file uploads need a custom header (no simple cross-site POSTs).
 ## Persistence
 
 SQLite in WAL mode with `synchronous=FULL`, `foreign_keys=ON`; schema migrations are plain SQL
-scripts applied in order and tracked with `PRAGMA user_version` (`sursum-server/src/db.rs`;
+scripts applied in order and tracked with `PRAGMA user_version` (`sursum-server/src/db.rs`; no
+migration crate, because `rusqlite_migration` 2.7 required another `rusqlite` version than ours;
 numbering starts above 100, and databases of earlier builds are refused, never converted:
 ADR 0025); backups at every start and before imports, merges and restores with `VACUUM INTO`
 into `backups/` (14 kept, numbered rather than dated: ADR 0030), and a separate copy taken when a

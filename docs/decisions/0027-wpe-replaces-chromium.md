@@ -45,7 +45,7 @@ managed policies, Chromium's kiosk unit and `start.html`.
   security fixes arrive only when we rebuild a newer sid version. The kiosk loads only our page
   from localhost and its unit can reach nothing else, which keeps that risk small. The packages
   live as a workflow artifact, which expires after 90 days: rebuild before then (or keep them
-  somewhere durable; roadmap).
+  somewhere durable; see the amendment).
 - Every image build needs the packages (`just wpe-debs`, and a step in image.yml and
   release.yml). A release takes only a build on main started by a push or by hand, never a pull
   request's, because the release job signs what it installs.
@@ -64,7 +64,7 @@ managed policies, Chromium's kiosk unit and `start.html`.
   Chromium): an idle screen does not grow. 2,000 slide changes with black and logo rounds took
   the kiosk from 228 MB to 269 MB, which then stayed flat for 53 minutes; even if that were all a
   leak it is about 3 MB per service against 3.6 GB free, and every reboot and system update
-  restarts the kiosk. Details in the roadmap.
+  restarts the kiosk. Details: `git show 6d5cf60:docs/roadmap.md`, section S1.
 
 ## Amendment (2026-12-02): the packages kept as a pinned release
 The packages no longer live only as a workflow artifact that expires after 90 days.

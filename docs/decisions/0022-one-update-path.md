@@ -83,7 +83,8 @@ code base.
   is reflashed with a new image and set up again (PIN, church, OpenSong import, calibration,
   logo) instead of restoring a device backup.
 - **CI builds the image** on a `v*` tag (signed, attached to the release), as an unsigned trial
-  in pull requests that change `image/` or `deploy/`, and by hand. The administrator's SSH key
+  in pull requests that change `image/` or `deploy/`, and by hand. The first native build on
+  `ubuntu-24.04-arm` took 11 minutes (2026-11-20). The administrator's SSH key
   in released images was the maintainer's public key, the repository variable
   `SURSUM_SSH_PUBKEY`; since ADR 0026 (2026-11-22) public release images carry no SSH key
   (`SURSUM_SSH_PUBKEY: none`), and only the trial images of `image.yml` use the variable.

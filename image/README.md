@@ -56,8 +56,8 @@ kernel for it).
 - **Screen**: black from power-on (no rainbow, kernel logo, console or cursor) until the screen
   shows the parish logo. The display runs at 1920×1080 at 60 Hz: `video=HDMI-A-1:1920x1080@60D` in
   the kernel command line keeps HDMI0 on even without a display, and the screen keeps that mode (it
-  draws on KMS/DRM directly, with no compositor, and sets it again after a hotplug; ADR 0032, to
-  be checked on the Pi).
+  draws on KMS/DRM directly, with no compositor, and sets it again after a hotplug; ADR 0032,
+  checked on the pilot Pi on 2026-12-03).
 - **Network**: Ethernet with DHCP; Wi-Fi and Bluetooth are switched off in `config.txt`. The
   firewall accepts HTTP and SSH from private addresses only, plus mDNS, DHCP and ping. The screen
   itself may reach localhost only.

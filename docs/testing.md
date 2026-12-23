@@ -103,7 +103,8 @@ started them another way).
 - **Fallback**: if WebDriver + CDP/BiDi cannot cover a case (e.g. inspecting WebSocket frames),
   Playwright for Python may be added for that case only (ADR 0014).
 - **On-device (M4)**: 100 power-cut cycles, late projector power-on and HDMI replug, 8-hour soak,
-  HDMI capture of boot and failures, system update with deliberate failure and rollback.
+  HDMI capture of boot and failures, system update with deliberate failure and rollback. What is
+  still to be done is in the [roadmap](roadmap.md).
 
 ## Fixtures
 
