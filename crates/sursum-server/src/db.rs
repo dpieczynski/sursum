@@ -620,8 +620,12 @@ fn restore_backup(data_dir: &Path, backup: &Path) -> anyhow::Result<()> {
 }
 
 /// Moves the database into the folder `aside` of the data directory, never deleting it, and puts
-/// `copy` in its place, atomically: a power cut leaves either the old file or the whole copy.
+/// `copy` in its place. The copy is whole on the disk before the database moves: a start that finds
+/// no database would begin with an empty one.
 pub(crate) fn replace_database(data_dir: &Path, aside: &str, copy: &Path) -> anyhow::Result<()> {
+    let staged = data_dir.join(format!(".{DATABASE_FILE}.restoring"));
+    std::fs::copy(copy, &staged)?;
+    crate::durable::sync_file(&staged)?;
     let aside = data_dir.join(aside);
     std::fs::create_dir_all(&aside)?;
     // The date only helps a person; the random part keeps a clock that went back from reusing an
@@ -642,9 +646,6 @@ pub(crate) fn replace_database(data_dir: &Path, aside: &str, copy: &Path) -> any
             std::fs::rename(&file, aside.join(format!("{stamp}-{DATABASE_FILE}{suffix}")))?;
         }
     }
-    let staged = data_dir.join(format!(".{DATABASE_FILE}.restoring"));
-    std::fs::copy(copy, &staged)?;
-    crate::durable::sync_file(&staged)?;
     std::fs::rename(&staged, data_dir.join(DATABASE_FILE))?;
     crate::durable::sync_dir(data_dir)?;
     Ok(())
@@ -911,6 +912,14 @@ mod tests {
         let text = std::str::from_utf8(&body).unwrap();
         assert!(text.starts_with(r#"{"authors":"#) && !text.contains(r#""id""#), "{text}");
         assert_eq!(song_from_body(&SongId::from("s1"), &body).unwrap(), song("a"));
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_the_database_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(DATABASE_FILE), "database").unwrap();
+        assert!(replace_database(dir.path(), "corrupt", &dir.path().join("no-such-copy")).is_err());
+        assert_eq!(std::fs::read(dir.path().join(DATABASE_FILE)).unwrap(), b"database");
     }
 
     #[test]
