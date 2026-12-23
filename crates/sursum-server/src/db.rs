@@ -635,7 +635,8 @@ pub(crate) fn replace_database(data_dir: &Path, aside: &str, copy: &Path) -> any
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         &uuid::Uuid::new_v4().simple().to_string()[..8]
     );
-    for suffix in ["", "-wal", "-shm"] {
+    // The database last, right before the copy takes its place.
+    for suffix in ["-shm", "-wal", ""] {
         let file = data_dir.join(format!("{DATABASE_FILE}{suffix}"));
         let Ok(metadata) = std::fs::metadata(&file) else { continue };
         // The copy must not meet the old WAL files. The shared-memory index and an empty WAL hold
