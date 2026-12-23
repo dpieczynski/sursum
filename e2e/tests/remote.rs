@@ -847,12 +847,14 @@ async fn a_pedal_key_can_be_learned_and_page_keys_work_even_while_typing() -> an
                 .click()
                 .await
                 .context("opening the key settings")?;
-            remote.find(By::Css("[data-action=next] button")).await?.click().await.context("learn")?;
             // Press the pedal only once the row waits for it: a key sent before the click has
             // re-rendered was taken as an ordinary key, and the test waited for "F8" in vain.
-            wait_until(Duration::from_secs(5), || async {
-                remote.find(By::Css("[data-action=next].selected")).await.is_ok()
-            })
+            // The open panel is still scrolling into view, so the first click can miss the button.
+            click_until_shown(
+                remote,
+                By::Css("[data-action=next] button"),
+                By::Css("[data-action=next].selected"),
+            )
             .await
             .context("learn mode")?;
             remote.action_chain().send_keys(Key::F8).perform().await?;

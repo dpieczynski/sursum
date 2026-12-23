@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Rebuilds the server when the remote it embeds (`src/http.rs`) is built for the first time:
+//! Rebuilds the server when the remote it embeds (`src/http/embedded.rs`) is built for the first time:
 //! a folder that was missing at the last build is nothing rustc tracks.
 
 use std::path::Path;
