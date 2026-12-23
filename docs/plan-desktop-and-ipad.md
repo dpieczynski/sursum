@@ -73,8 +73,8 @@ the second-start behavior on Linux; what the remote looks like in WebKit.
    not in the devcontainer.
 4. **`tao` pulls GTK 3 crates into `Cargo.lock`** through its Linux-only dependencies. They are
    never compiled (we use `tao` on Windows only), but `cargo deny` does not follow target
-   conditions along a path, hence the exception. Limiting `[graph] targets` does not help
-   (tried).
+   conditions along a path, hence the exception (gone since `tao` 0.38, 2026-12-23). Limiting
+   `[graph] targets` does not help (tried).
 5. **On Windows the GNU target needs `WebView2Loader.dll` next to the program.**
    `webview2-com-sys` links the loader statically only for MSVC. The DLL ships inside that crate
    (`x64/WebView2Loader.dll`). Its license is unchecked ⚠.
