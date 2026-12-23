@@ -2,8 +2,8 @@
 
 Written 2026-11-19, revised the same day. The decisions are recorded in
 [ADR 0025](decisions/0025-versioned-songs-and-sets.md); this file is the implementation plan.
-Where the two differ, the ADR wins. ⚠ marks something not yet verified. Progress is tracked in
-the roadmap's section Y1.
+Where the two differ, the ADR wins. ⚠ marks something not yet verified. It was built on
+2026-11-20 (section 11).
 
 ## 1. Why the present merge has to go
 

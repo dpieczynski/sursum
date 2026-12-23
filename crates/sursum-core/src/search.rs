@@ -352,7 +352,7 @@ mod tests {
     }
 
     /// Measures every rank path, including the all-words fallback that every song reaches for a
-    /// query that matches nothing. M2's target is p95 < 30 ms; record the number in the roadmap.
+    /// query that matches nothing. The target is p95 < 30 ms; record the number in ADR 0006.
     ///
     /// Run with `cargo test --release -p sursum-core search_speed -- --ignored --nocapture`.
     #[test]

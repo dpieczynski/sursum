@@ -14,4 +14,8 @@ lowercase, explicit table `ł→l`, `đ→d`, `ø→o`, `ß→ss`, `æ→ae`, `�
 
 ## Consequences
 Pure, testable code without FTS schema. A few thousand songs fit easily in memory; target
-p95 < 30 ms on the Pi for 5000 songs, measured in M2. FTS5 stays an option if libraries grow.
+p95 < 30 ms on the Pi for 5000 songs. FTS5 stays an option if libraries grow.
+
+Measured with `search_speed_with_5000_songs` (5000 synthetic songs of 40 lines, six queries that
+cover every rank path; release build, laptop with an Intel Core Ultra 7 258V, busy with other builds,
+so rough; 2026-11-30): mean ≈ 5 ms, p95 ≈ 9 ms per query. ⚠ Not yet measured on the Pi.

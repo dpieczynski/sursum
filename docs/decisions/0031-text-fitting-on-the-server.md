@@ -76,8 +76,9 @@ renderer only draws.
 - The server must keep using exactly the font the pages load: changing `assets/fonts/` or the
   `@font-face` rules in `slide.css` changes both, and the end-to-end test catches a mismatch.
 - Not verified on the device: WPE on the DRM platform of the Pi 5 (the tests run its headless
-  platform). The 1 % margin is there for that difference; a check on the pilot Pi is in the
-  roadmap.
+  platform). The 1 % margin is there for that difference. (Seen on the pilot Pi on 2026-12-03 through
+  the native screen of ADR 0032, which replaced WPE: Polish letters and long lines broken at the
+  minimum size, nothing cut, as in the remote's preview.)
 - **Open: one rendering engine for the screen and all previews.** Today the screen draws with WPE
   WebKit and the remotes with Blink or WebKitGTK; server-side fitting makes the size the same, but
   glyph rendering and anti-aliasing still differ. A native screen renderer (item B of the review)

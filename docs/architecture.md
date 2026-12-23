@@ -29,8 +29,8 @@ Windows, WebKitGTK 6.0 on Linux). Songs travel to the church as a `.sursum` file
 
 ## Crates and apps (ADR 0014)
 
-Everything is Rust. The remote is Leptos 0.8 CSR compiled to WebAssembly with Trunk; the screen
-is a native program (ADR 0032).
+Everything is Rust except the Android launcher (below). The remote is Leptos 0.8 CSR compiled to
+WebAssembly with Trunk; the screen is a native program (ADR 0032).
 
 | Crate | Role | Targets |
 |---|---|---|
@@ -48,7 +48,9 @@ is a native program (ADR 0032).
 Shared crates share data, drawing and the font, never domain logic.
 
 The server embeds the remote's `dist` with rust-embed (the screen is native and loads nothing
-over HTTP but pictures).
+over HTTP but pictures). The files are embedded uncompressed: brotli and gzip copies were built and
+removed on 2026-12-23, because the code cost more than a faster first load after an update (0.59
+instead of 1.68 MB over the LAN); afterwards the browser has them cached.
 
 ## Server state
 
@@ -112,6 +114,17 @@ on screen, slides, controls) never moves; narrow screens show a live strip in th
 Everything shown is derived from `RemoteState` (`live/info.rs` only puts it into words); shared
 parts (sheet, toast, banner, hold button, PIN field) are in `ui/`.
 
+## The Android launcher (ADRs 0028, 0029; a spike)
+
+`android/` is a small app in plain Java without libraries. It finds the device by DNS-SD
+(`_sursum._tcp`, announced by the image through Avahi) or takes a typed address, opens
+`http://<device>/remote/` in a full-screen WebView and keeps the tablet's screen on. When the device
+gets a new address, it moves the pairing cookie there after the device has proved that it
+holds this pairing (ADR 0028). It has no domain logic, and the remote works in a browser without it. `just android`
+builds it in a container; CI does not. Both ADRs are proposed until the checklist in
+[android/README.md](../android/README.md) has passed on a parish tablet; downloads do not work on
+Android 17 yet.
+
 ## The screen (ADR 0032)
 
 The screen is `sursum-screen`, a native program in the kiosk unit, run by its own user with a
@@ -159,7 +172,8 @@ rebinding) and file uploads need a custom header (no simple cross-site POSTs).
 ## Persistence
 
 SQLite in WAL mode with `synchronous=FULL`, `foreign_keys=ON`; schema migrations are plain SQL
-scripts applied in order and tracked with `PRAGMA user_version` (`sursum-server/src/db.rs`;
+scripts applied in order and tracked with `PRAGMA user_version` (`sursum-server/src/db.rs`; no
+migration crate, because `rusqlite_migration` 2.7 required another `rusqlite` version than ours;
 numbering starts above 100, and databases of earlier builds are refused, never converted:
 ADR 0025); backups at every start and before imports, merges and restores with `VACUUM INTO`
 into `backups/` (14 kept, numbered rather than dated: ADR 0030), and a separate copy taken when a

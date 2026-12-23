@@ -22,12 +22,14 @@ shows lyrics to the congregation, and a one-hand remote in a tablet or PC browse
 
 ## Architecture in one paragraph
 
-Everything is written in Rust. A single binary (`sursum-server`: axum, tokio, SQLite) holds all
-state and logic. It serves the **remote** (tablet or PC browser), a web app written with Leptos
+Everything except the Android launcher is written in Rust. A single binary (`sursum-server`: axum,
+tokio, SQLite) holds all state and logic. It serves the **remote** (tablet or PC browser), a web app written with Leptos
 (client-side rendering, compiled to WebAssembly with Trunk) and embedded in the binary. The
 **screen** on the Pi is a second small program, `sursum-screen`, that draws the server's
 snapshots straight onto the display through KMS/DRM (ADR 0032). They share the protocol types (`sursum-protocol`) and the font
-code (`sursum-font`), and the remote's preview draws the same stage as the screen. Details: [docs/architecture.md](docs/architecture.md).
+code (`sursum-font`), and the remote's preview draws the same stage as the screen. An
+optional **Android launcher** ([android/](android/README.md), a small Java app, still a spike) finds the
+device on the network and opens the remote full screen; the browser works without it. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
@@ -44,6 +46,7 @@ target/release/sursum-screen --server 127.0.0.1:8080 --offscreen target/screen  
 # remote: http://127.0.0.1:8080/remote/
 just dev                         # server, the remote with auto-reload (:8080, :8081), the screen offscreen
 just desktop                     # the desktop program target/release/sursum (Linux: GTK 4, WebKitGTK 6.0 dev packages)
+just android                     # the Android launcher's debug APK (needs only podman)
 just test && just lint
 just browsers-image && just browsers && just e2e
 ```

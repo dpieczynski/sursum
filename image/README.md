@@ -26,9 +26,8 @@ see [docs/releasing.md](../docs/releasing.md)), takes the administrator's SSH pu
 `SURSUM_SSH_PUBKEY` (a file, default `~/.ssh/id_ed25519.pub`, the key itself, or `none` for an
 image nobody can log in to, as releases are; it is written to `target/image/`, never into the
 repository) and runs rpi-image-gen in a privileged podman
-container. The version is `git describe` of the checkout. CI builds the same on a tag (roadmap
-S1). On an x86_64 machine the
-arm64 root filesystem is built through QEMU (`qemu-user-static` with binfmt_misc on the host),
+container. The version is `git describe` of the checkout. CI builds the same on a tag (ADR 0022).
+On an x86_64 machine the arm64 root filesystem is built through QEMU (`qemu-user-static` with binfmt_misc on the host),
 which works but is slow and not officially supported; native arm64 (a Pi 5 or an arm64 CI runner)
 is the supported way.
 
@@ -56,8 +55,8 @@ kernel for it).
 - **Screen**: black from power-on (no rainbow, kernel logo, console or cursor) until the screen
   shows the parish logo. The display runs at 1920×1080 at 60 Hz: `video=HDMI-A-1:1920x1080@60D` in
   the kernel command line keeps HDMI0 on even without a display, and the screen keeps that mode (it
-  draws on KMS/DRM directly, with no compositor, and sets it again after a hotplug; ADR 0032, to
-  be checked on the Pi).
+  draws on KMS/DRM directly, with no compositor, and sets it again after a hotplug; ADR 0032,
+  checked on the pilot Pi on 2026-12-03).
 - **Network**: Ethernet with DHCP; Wi-Fi and Bluetooth are switched off in `config.txt`. The
   firewall accepts HTTP and SSH from private addresses only, plus mDNS, DHCP and ping. The screen
   itself may reach localhost only.
