@@ -731,9 +731,9 @@ mod tests {
         assert!(live_ids(&database).is_empty(), "all or nothing");
     }
 
-    /// A ZIP with the given entries (name, content written `repeat` times).
     const MANIFEST: &[u8] = br#"{"format":2,"songs":0,"churches":0,"sets":0,"pictures":0}"#;
 
+    /// A ZIP with the given entries (name, content written `repeat` times).
     fn zip_of(entries: &[(&str, &[u8], usize)]) -> Vec<u8> {
         let mut buffer = std::io::Cursor::new(Vec::new());
         let mut zip = zip::ZipWriter::new(&mut buffer);

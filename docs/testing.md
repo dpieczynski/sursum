@@ -78,8 +78,7 @@ started them another way).
   panic on its disposed signals). Nothing in the browser measures text any more (ADR 0031). The
   pure parts of `sursum-client` (backoff) are native unit tests.
 - **End-to-end** (`e2e/`, crate `sursum-e2e`, thirtyfour 0.38, classic WebDriver only): the
-  harness starts the real server binary and the
-  real screen offscreen, and opens browser sessions for each remote. Engines: Chromium and
+  harness starts the real server binary and the real screen offscreen, and opens browser sessions for each remote. Engines: Chromium and
   WebKitGTK (remote); Firefox and Safari are not in the harness. Key tests: editing the set never
   changes the screen (its deck, slide and transition count); text drawn at the server's size fits
   in the preview, every row as wide as the server measured it (ADR 0031), with the screen showing

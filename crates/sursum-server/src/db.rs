@@ -474,8 +474,9 @@ pub(crate) enum Unreadable {
     Older,
 }
 
-/// A database written by an earlier build of the program (schema up to [`SCHEMA_BASE`]). It is not converted
-/// (nobody used those builds in a church, ADR 0025) and not mistaken for a damaged file.
+/// A database written by an earlier build of the program (schema up to [`SCHEMA_BASE`]). It is
+/// not converted (nobody used those builds in a church, ADR 0025) and not mistaken for a damaged
+/// file.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "the database was written by an earlier version of sursum (schema {0}) and is not converted; \

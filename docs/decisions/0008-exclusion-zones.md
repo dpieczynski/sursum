@@ -45,8 +45,9 @@ of library export.
 The profile could also be written into `config.toml` (`[screen_profile]`), and a profile saved
 from a remote then silently won over it (only the log said so). The maintainer kept the panel
 and dropped the file source: the server no longer reads `[screen_profile]` (since 2026-12-23 it
-is an unknown key like any other: the server does not start until it is removed), a device that was never calibrated uses 48 px margins and no
-zones, and the browser tests set their zones with `SetScreenProfile` like the panel does.
+is an unknown key like any other: the server does not start until it is removed), a device that
+was never calibrated uses 48 px margins and no zones, and the browser tests set their zones with
+`SetScreenProfile` like the panel does.
 Calibration no longer needs admin mode (ADR 0024).
 
 ## Amendment (2026-11-22): calibration ends with its remote
