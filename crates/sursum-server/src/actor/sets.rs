@@ -274,7 +274,7 @@ pub(super) fn new_set_id() -> SetId {
 }
 
 /// A new, globally unique item id (sets travel between devices).
-pub(super) fn new_item_id() -> ItemId {
+fn new_item_id() -> ItemId {
     ItemId(format!("item-{}", uuid::Uuid::new_v4()))
 }
 
