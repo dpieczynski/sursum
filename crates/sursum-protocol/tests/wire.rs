@@ -626,17 +626,15 @@ fn editor() {
         presentation: "V1 V2".into(),
         lyrics: "[V1]\n Kiedy ranne wstają zorze,\n---\n Tobie ziemia, Tobie morze".into(),
     };
-    let warning = |line, code, detail: &str| MarkupWarning { line, code, detail: detail.into() };
     let preview = DraftPreview {
         deck: sample_deck(),
         fit: sample_fit(),
         layout: ScreenLayout { content: Rect::new(48, 48, 1824, 984), masks: Vec::new() },
-        warnings: vec![
-            warning(Some(1), MarkupWarningCode::LinesBeforeFirstSection, ""),
-            warning(Some(7), MarkupWarningCode::DuplicateSection, "V1"),
-            warning(None, MarkupWarningCode::UnknownSectionInOrder, "V9"),
-            warning(None, MarkupWarningCode::Other, "something else"),
-        ],
+        warnings: vec![ImportProblem {
+            file: String::new(),
+            line: Some(7),
+            code: ImportProblemCode::DuplicateSection { section: "V1".into() },
+        }],
     };
     let outcomes = [
         SaveOutcome::Saved { song_id: SongId::from("song-1"), version: "cd".repeat(32) },
@@ -644,8 +642,6 @@ fn editor() {
         SaveOutcome::Invalid { reason: "no title".into() },
     ];
     insta::assert_json_snapshot!((draft, preview, outcomes));
-    let old: MarkupWarning = serde_json::from_str(r#"{"line":null,"code":"other"}"#).unwrap();
-    assert_eq!(old.detail, "");
 }
 
 /// The device list and the pairing request.

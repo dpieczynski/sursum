@@ -3,11 +3,11 @@
 //! its warnings in words.
 
 use leptos::prelude::*;
-use sursum_protocol::{DraftPreview, LiveSlide, MarkupWarning, MarkupWarningCode, RemoteState, SongDraft};
+use sursum_protocol::{DraftPreview, LiveSlide, RemoteState, SongDraft};
 use sursum_slide::{PreviewData, SlidePreview};
 
 use crate::api::post_json;
-use crate::messages::{Msg, pl};
+use crate::messages::import_problem;
 
 /// Wait after the last keystroke before asking the server for a preview.
 const PREVIEW_DEBOUNCE_MS: u32 = 300;
@@ -66,7 +66,7 @@ pub fn EditorPreview(draft: RwSignal<SongDraft>, state: RwSignal<Option<RemoteSt
             .with(|preview| {
                 preview
                     .as_ref()
-                    .map(|preview| preview.warnings.iter().map(warning_text).collect::<Vec<_>>())
+                    .map(|preview| preview.warnings.iter().map(import_problem).collect::<Vec<_>>())
                     .unwrap_or_default()
             })
             .into_iter()
@@ -78,23 +78,5 @@ pub fn EditorPreview(draft: RwSignal<SongDraft>, state: RwSignal<Option<RemoteSt
             <ul class="editor-warnings">{warning_views}</ul>
             <div class="editor-slides">{slide_views}</div>
         </section>
-    }
-}
-
-/// A warning in Polish, e.g. "Linia 3: sekcja [V1] występuje dwa razy – połączono".
-fn warning_text(warning: &MarkupWarning) -> String {
-    let text = match warning.code {
-        MarkupWarningCode::LinesBeforeFirstSection => pl(Msg::WarnLinesBefore).to_owned(),
-        MarkupWarningCode::DuplicateSection => {
-            format!("{} [{}] {}", pl(Msg::WarnSection), warning.detail, pl(Msg::WarnTwice))
-        }
-        MarkupWarningCode::UnknownSectionInOrder => {
-            format!("{} „{}”", pl(Msg::WarnUnknownInOrder), warning.detail)
-        }
-        MarkupWarningCode::Other => warning.detail.clone(),
-    };
-    match warning.line {
-        Some(line) => format!("{} {line}: {text}", pl(Msg::Line)),
-        None => text,
     }
 }
