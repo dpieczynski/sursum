@@ -4,9 +4,8 @@
 //! only mixes those images, so a crossfade costs one pass over the frame per layer, which a
 //! Raspberry Pi 5 does well within a frame without a GPU.
 //!
-//! The 1920×1080 stage is scaled to the display and centred (black bars if the aspect differs),
-//! like the web screen's `Stage`. Frames are XRGB8888 (`B, G, R, X` bytes), the format of the
-//! KMS dumb buffers.
+//! The 1920×1080 stage is scaled to the display and centred (black bars if the aspect differs).
+//! Frames are XRGB8888 (`B, G, R, X` bytes), the format of the KMS dumb buffers.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Offscreen pixel tests of the screen (ADR 0032): the stage driven with explicit times, painted
-//! at 1920×1080, and the pixels checked. They replace the WebDriver screen suite that ran the web
-//! screen in WPE WebKit: black first frame, crossfade end states, masks, overlay, logo, pictures
-//! and the calibration card. (The connection's behaviour, such as keeping the last slide while
+//! at 1920×1080, and the pixels checked: black first frame, crossfade end states, masks, overlay,
+//! logo, pictures and the calibration card. (The connection's behaviour, such as keeping the last slide while
 //! the server is down, is in `tests/server.rs`.)
 
 use std::sync::Arc;

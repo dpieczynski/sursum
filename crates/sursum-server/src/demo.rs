@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Demo content used until the song library and sets exist (milestones M2 and M3): public-domain
-//! and synthetic songs from `fixtures/demo`, arranged into one set.
+//! Demo content of a device's very first start: public-domain and synthetic songs from
+//! `fixtures/demo`, arranged into one set.
 
 use sursum_core::model::{ItemKind, ServiceSet, SetItem, Song};
 use sursum_protocol::{ItemId, SetId};

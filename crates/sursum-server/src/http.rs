@@ -57,7 +57,6 @@ struct App {
     power: crate::display_power::PowerHandle,
     presence: crate::screen_guard::ScreenPresence,
     allow_public_clients: bool,
-    protocol_version: u16,
     maintenance: Maintenance,
     installation: sursum_protocol::Installation,
     uploads: crate::assets::RecentUploads,
@@ -113,7 +112,6 @@ pub fn router(
         allowed_origins: Arc::new(config.allowed_origins.clone()),
         allowed_hosts: Arc::new(config.allowed_hosts.clone()),
         allow_public_clients: config.allow_public_clients,
-        protocol_version: config.protocol_version,
         maintenance,
         installation: config.installation,
         uploads: crate::assets::RecentUploads::new(config.fresh_upload),
@@ -909,7 +907,6 @@ fn socket(
         power: app.power.clone(),
         presence: app.presence.clone(),
         local_peer,
-        protocol: app.protocol_version,
     };
     let limit = match role {
         Role::Screen => ws::MAX_SCREEN_MESSAGE,

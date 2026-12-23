@@ -248,8 +248,7 @@ fn build_deck(item_id: &ItemId, title: &str, slides: Vec<Slide>) -> Deck {
 /// A short hash of the whole content: what the screen draws and what the remote names.
 fn content_id(title: &str, slides: &[Slide]) -> DeckId {
     let digest = Sha256::digest(format!("{title:?}{slides:?}"));
-    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    DeckId(hex)
+    DeckId(crate::hex(&digest[..8]))
 }
 
 #[cfg(test)]

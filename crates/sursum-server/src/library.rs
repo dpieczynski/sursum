@@ -33,11 +33,8 @@ const MAX_HEADS: usize = 64;
 struct Manifest {
     format: u32,
     songs: usize,
-    #[serde(default)]
     churches: usize,
-    #[serde(default)]
     sets: usize,
-    #[serde(default)]
     pictures: usize,
 }
 
@@ -170,13 +167,6 @@ pub fn write(export: &Export, data_dir: &Path, out: impl Write + Seek) -> anyhow
     Ok(())
 }
 
-/// The whole file in memory (tests, small libraries).
-pub fn export(database: &Database, data_dir: &Path) -> anyhow::Result<Vec<u8>> {
-    let mut buffer = std::io::Cursor::new(Vec::new());
-    write(&collect(database)?, data_dir, &mut buffer)?;
-    Ok(buffer.into_inner())
-}
-
 fn write_document(out: &mut impl Write, id: &str, heads: &Heads) -> anyhow::Result<()> {
     let heads = heads.versions().iter().map(file_version).collect::<anyhow::Result<_>>()?;
     serde_json::to_writer(&mut *out, &FileDocument { id: id.to_owned(), heads })?;
@@ -218,27 +208,21 @@ pub fn read_bundle(reader: impl Read + Seek) -> anyhow::Result<Incoming> {
             Ok(IncomingSong { id, heads })
         })
         .collect::<anyhow::Result<_>>()?;
-    let churches = match archive.index_for_name("churches.jsonl") {
-        None => Vec::new(),
-        Some(_) => read_lines(&mut archive, &mut budget, "churches.jsonl")?
-            .into_iter()
-            .map(|document| {
-                let id = ChurchId(document.id.clone());
-                Ok(IncomingChurch { id, heads: heads_of(document, |body| church_name(body).map(drop))? })
-            })
-            .collect::<anyhow::Result<_>>()?,
-    };
-    let sets = match archive.index_for_name("sets.jsonl") {
-        None => Vec::new(),
-        Some(_) => read_lines(&mut archive, &mut budget, "sets.jsonl")?
-            .into_iter()
-            .map(|document| {
-                let id = SetId(document.id.clone());
-                let heads = heads_of(document, |body| set_from_body(&id, body).map(drop))?;
-                Ok(IncomingSet { id, heads })
-            })
-            .collect::<anyhow::Result<_>>()?,
-    };
+    let churches = read_lines(&mut archive, &mut budget, "churches.jsonl")?
+        .into_iter()
+        .map(|document| {
+            let id = ChurchId(document.id.clone());
+            Ok(IncomingChurch { id, heads: heads_of(document, |body| church_name(body).map(drop))? })
+        })
+        .collect::<anyhow::Result<_>>()?;
+    let sets = read_lines(&mut archive, &mut budget, "sets.jsonl")?
+        .into_iter()
+        .map(|document| {
+            let id = SetId(document.id.clone());
+            let heads = heads_of(document, |body| set_from_body(&id, body).map(drop))?;
+            Ok(IncomingSet { id, heads })
+        })
+        .collect::<anyhow::Result<_>>()?;
     let pictures =
         picture_entries(&archive).iter().map(|name| AssetId::from(&name[PICTURES.len()..])).collect();
     Ok(Incoming { songs, churches, sets, pictures })
@@ -472,6 +456,14 @@ fn title(id: &SongId, heads: &Heads) -> anyhow::Result<String> {
     Ok(song_from_body(id, body)?.title().to_owned())
 }
 
+/// The library of `database` written to a file (without pictures) and read back.
+#[cfg(test)]
+pub(crate) fn file_of(database: &Database) -> Incoming {
+    let mut file = std::io::Cursor::new(Vec::new());
+    write(&collect(database).unwrap(), Path::new(""), &mut file).unwrap();
+    read_bundle(file).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,10 +500,6 @@ mod tests {
 
     fn live_ids(database: &Database) -> Vec<String> {
         database.load_songs().unwrap().into_iter().map(|song| song.id.as_str().to_owned()).collect()
-    }
-
-    fn file_of(database: &Database) -> Incoming {
-        read_bundle(std::io::Cursor::new(export(database, std::path::Path::new("")).unwrap())).unwrap()
     }
 
     fn sync(from: &Database, to: &mut Database) -> MergeReport {
@@ -743,6 +731,8 @@ mod tests {
         assert!(live_ids(&database).is_empty(), "all or nothing");
     }
 
+    const MANIFEST: &[u8] = br#"{"format":2,"songs":0,"churches":0,"sets":0,"pictures":0}"#;
+
     /// A ZIP with the given entries (name, content written `repeat` times).
     fn zip_of(entries: &[(&str, &[u8], usize)]) -> Vec<u8> {
         let mut buffer = std::io::Cursor::new(Vec::new());
@@ -760,17 +750,24 @@ mod tests {
     }
 
     fn file_with_line(line: &serde_json::Value) -> Vec<u8> {
-        let manifest = br#"{"format":2,"songs":1}"#;
         let jsonl = format!("{line}\n");
-        zip_of(&[("manifest.json", manifest, 1), ("songs.jsonl", jsonl.as_bytes(), 1)])
+        zip_of(&[
+            ("manifest.json", MANIFEST, 1),
+            ("songs.jsonl", jsonl.as_bytes(), 1),
+            ("churches.jsonl", b"", 1),
+            ("sets.jsonl", b"", 1),
+        ])
     }
 
     #[test]
-    fn other_files_and_the_old_format_are_refused() {
+    fn other_files_and_other_formats_are_refused() {
         assert!(read_bundle(std::io::Cursor::new(b"nope")).is_err());
         let old = zip_of(&[("manifest.json", br#"{"format":1,"songs":0}"#, 1), ("songs.jsonl", b"", 1)]);
-        let error = read_bundle(std::io::Cursor::new(&old)).unwrap_err().to_string();
-        assert!(error.contains("format 1"), "{error}");
+        assert!(read_bundle(std::io::Cursor::new(&old)).is_err());
+        let newer = br#"{"format":3,"songs":0,"churches":0,"sets":0,"pictures":0}"#;
+        let newer = zip_of(&[("manifest.json", newer, 1), ("songs.jsonl", b"", 1)]);
+        let error = read_bundle(std::io::Cursor::new(&newer)).unwrap_err().to_string();
+        assert!(error.contains("format 3"), "{error}");
     }
 
     #[test]
@@ -796,9 +793,15 @@ mod tests {
     #[test]
     fn a_picture_filed_under_another_id_is_refused_and_leaves_nothing_behind() {
         let png = b"\x89PNG\r\n\x1a\nnot the picture its name says";
-        let manifest = br#"{"format":2,"songs":0}"#;
-        let file_with =
-            |name: &str| zip_of(&[("manifest.json", manifest, 1), ("songs.jsonl", b"", 1), (name, png, 1)]);
+        let file_with = |name: &str| {
+            zip_of(&[
+                ("manifest.json", MANIFEST, 1),
+                ("songs.jsonl", b"", 1),
+                ("churches.jsonl", b"", 1),
+                ("sets.jsonl", b"", 1),
+                (name, png, 1),
+            ])
+        };
         let uploads = crate::assets::RecentUploads::new(crate::assets::FRESH_UPLOAD);
         let wrong = format!("{PICTURES}{}.png", "a".repeat(64));
         let file = file_with(&wrong);
@@ -821,9 +824,8 @@ mod tests {
 
     #[test]
     fn a_zip_bomb_is_refused_without_unpacking_it() {
-        let manifest = br#"{"format":2,"songs":1}"#;
         let zeros = vec![b' '; 1024 * 1024];
-        let bytes = zip_of(&[("manifest.json", manifest, 1), ("songs.jsonl", &zeros, 70)]);
+        let bytes = zip_of(&[("manifest.json", MANIFEST, 1), ("songs.jsonl", &zeros, 70)]);
         assert!(bytes.len() < 1024 * 1024, "small on the wire");
         let error = read_bundle(std::io::Cursor::new(&bytes)).unwrap_err().to_string();
         assert!(error.contains("larger than"), "{error}");

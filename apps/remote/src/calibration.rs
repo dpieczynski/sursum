@@ -58,7 +58,7 @@ pub fn CalibrationPanel(
     view! {
         <div class="calibration">
             <header class="calibration-header">
-                <h2>{pl(Msg::CalibrationTitle)}</h2>
+                <h2>{pl(Msg::Calibrate)}</h2>
                 <button class="btn btn--quiet btn--sm" on:click=close>
                     {pl(Msg::Close)}
                 </button>

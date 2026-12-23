@@ -15,3 +15,8 @@ pub mod search;
 pub mod set_review;
 pub mod slides;
 pub mod versions;
+
+/// Lowercase hex digits of `bytes` (ids from hashes, tokens, keys, signatures).
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

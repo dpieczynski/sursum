@@ -110,7 +110,7 @@ fn zone_row(
                 {pl(Msg::MaskZone)}
             </label>
             <button class="btn btn--sm" on:click=remove>
-                {pl(Msg::RemoveZone)}
+                {pl(Msg::Remove)}
             </button>
         </div>
     }

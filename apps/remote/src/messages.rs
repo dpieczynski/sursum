@@ -54,7 +54,6 @@ pub enum Msg {
     SetEmptyHint,
     MoveUp,
     MoveDown,
-    CloseSearch,
     InSet,
     AddShort,
     SongCard,
@@ -90,8 +89,6 @@ pub enum Msg {
     DeviceComputer,
     Px,
     Search,
-    PrevSong,
-    NextSong,
     NothingLive,
     GapAfterItem,
     NextGap,
@@ -196,7 +193,6 @@ pub enum Msg {
     MergeDone,
     MergeFailed,
     Calibrate,
-    CalibrationTitle,
     CalibrationHelp,
     Zone,
     AddZone,
@@ -204,7 +200,6 @@ pub enum Msg {
     Width,
     Height,
     MaskZone,
-    RemoveZone,
     SafeArea,
     MarginTop,
     MarginBottom,
@@ -385,7 +380,6 @@ pub fn pl(msg: Msg) -> &'static str {
         }
         Msg::MoveUp => "Przesuń w górę",
         Msg::MoveDown => "Przesuń w dół",
-        Msg::CloseSearch => "Zamknij",
         Msg::InSet => "w zestawie",
         Msg::AddShort => "+ Dodaj",
         Msg::SongCard => "Pieśń",
@@ -421,8 +415,6 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::DeviceComputer => "Komputer",
         Msg::Px => "px",
         Msg::Search => "Szukaj",
-        Msg::PrevSong => "Poprzednia pozycja",
-        Msg::NextSong => "Następna pozycja",
         Msg::NothingLive => "Nic nie jest wyświetlane. Dotknij pozycji w zestawie albo naciśnij Dalej.",
         Msg::GapAfterItem => "Przerwa po pozycji – pusty ekran",
         Msg::NextGap => "→ przerwa",
@@ -566,7 +558,6 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::MergeDone => "Wczytano.",
         Msg::MergeFailed => "Wczytanie nie powiodło się – czy to plik .sursum z tej wersji programu?",
         Msg::Calibrate => "Kalibracja ekranu",
-        Msg::CalibrationTitle => "Kalibracja ekranu",
         Msg::CalibrationHelp => {
             "Tylko poza mszą: na ekranie jest teraz siatka. Przeciągnij palcem po podglądzie, by \
              zaznaczyć strefę, w której nie może być tekstu (czerwona). Zielona ramka to miejsce na \
@@ -578,7 +569,6 @@ pub fn pl(msg: Msg) -> &'static str {
         Msg::Width => "szer.",
         Msg::Height => "wys.",
         Msg::MaskZone => "zaciemniaj",
-        Msg::RemoveZone => "Usuń",
         Msg::SafeArea => "Margines bezpieczny",
         Msg::MarginTop => "góra",
         Msg::MarginBottom => "dół",
@@ -769,6 +759,23 @@ pub fn song_number(number: Option<&str>) -> String {
         .filter(|number| !number.is_empty())
         .map(|number| format!("nr {number}"))
         .unwrap_or_default()
+}
+
+/// A set item's title and kind as its row shows them.
+pub fn item_labels(item: &sursum_protocol::SetItemView) -> (String, String) {
+    use sursum_protocol::SetItemKind;
+    let title = match item.kind {
+        SetItemKind::MissingSong => pl(Msg::DeletedSong).to_owned(),
+        _ if item.title.is_empty() => pl(Msg::Untitled).to_owned(),
+        _ => item.title.clone(),
+    };
+    let kind = match item.kind {
+        SetItemKind::Song | SetItemKind::MissingSong => song_number(item.song_number.as_deref()),
+        SetItemKind::Text => pl(Msg::KindText).to_owned(),
+        SetItemKind::Image => pl(Msg::KindImage).to_owned(),
+        SetItemKind::Pause => pl(Msg::KindPause).to_owned(),
+    };
+    (title, kind)
 }
 
 /// Why the server did not install an update.

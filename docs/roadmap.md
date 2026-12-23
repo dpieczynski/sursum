@@ -21,7 +21,7 @@ below comes before new features. Order: CI image build, one update path, engine 
   `just test`, `just test-wasm` and `just e2e` (Chromium, WPE, WebKitGTK) pass; the guide's
   Ustawienia screenshot retaken
 - [x] Screen profile only from the calibration panel (ADR 0008 amendment, 2026-11-19):
-  `[screen_profile]` in `config.toml` is ignored with a warning; e2e tests set zones with
+  `[screen_profile]` in `config.toml` is an unknown key and refused; e2e tests set zones with
   `SetScreenProfile`
 - [x] Dead code removed (2026-11-19): `RemoteState.sections` and `Program::sections`,
   `ClientMsg::Log` and `sursum_client::report`, `ScreenState.theme` with `Theme` and `TextAlign`

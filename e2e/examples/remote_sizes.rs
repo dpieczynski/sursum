@@ -12,8 +12,8 @@ use sursum_protocol::Command;
 use thirtyfour::prelude::*;
 
 const PIN: &str = "246813";
-/// The connection indicator in the old and in the new remote.
-const CONNECTED: &str = ".status-dot.connected, [data-testid=status-connected]";
+/// The connection indicator.
+const CONNECTED: &str = "[data-testid=status-connected]";
 /// A phone, Android tablets upright and lying, and 4:3 tablets (the sizes of a 10.2" iPad upright
 /// and lying and an 11" iPad Air upright; kept as layout checks, the iPad itself is out of scope).
 const SIZES: [(&str, u32, u32); 6] = [

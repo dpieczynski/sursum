@@ -73,7 +73,7 @@ impl Version {
             hasher.update(b"\n");
             hasher.update(ancestor.0.as_bytes());
         }
-        let id = VersionId(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect());
+        let id = VersionId(crate::hex(&hasher.finalize()));
         Version { id, body, ancestors }
     }
 

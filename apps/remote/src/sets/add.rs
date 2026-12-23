@@ -40,7 +40,7 @@ pub fn AddBar(query: RwSignal<String>, commands: Commands) -> impl IntoView {
                         data-testid="close-search"
                         on:click=move |_| query.set(String::new())
                     >
-                        {pl(Msg::CloseSearch)}
+                        {pl(Msg::Close)}
                     </button>
                 </Show>
             </div>

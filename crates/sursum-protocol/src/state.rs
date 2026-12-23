@@ -192,7 +192,7 @@ pub struct RemoteState {
     /// The profile being used, for the calibration panel.
     #[serde(default)]
     pub screen_profile: ScreenProfile,
-    /// True while a screen (the kiosk browser) is connected.
+    /// True while a screen (the kiosk) is connected.
     #[serde(default)]
     pub screen_connected: bool,
     /// What "next" does from here.

@@ -6,7 +6,7 @@ use leptos::prelude::*;
 use sursum_protocol::{Command, ItemId, RemoteState, SetItemKind, SetItemView, SongId};
 
 use crate::Commands;
-use crate::messages::{Msg, pl, removed, song_number};
+use crate::messages::{Msg, item_labels, pl, removed};
 use crate::ui::{HoldButton, Toasts};
 
 #[component]
@@ -64,17 +64,7 @@ fn row(
     let number = item.number;
     let live_id = item.item_id.clone();
     let is_live = move || live_item.with(|live| live.as_ref() == Some(&live_id));
-    let title = match item.kind {
-        SetItemKind::MissingSong => pl(Msg::DeletedSong).to_owned(),
-        _ if item.title.is_empty() => pl(Msg::Untitled).to_owned(),
-        _ => item.title.clone(),
-    };
-    let kind = match item.kind {
-        SetItemKind::Song | SetItemKind::MissingSong => song_number(item.song_number.as_deref()),
-        SetItemKind::Text => pl(Msg::KindText).to_owned(),
-        SetItemKind::Image => pl(Msg::KindImage).to_owned(),
-        SetItemKind::Pause => pl(Msg::KindPause).to_owned(),
-    };
+    let (title, kind) = item_labels(&item);
     let song_id = item.song_id.clone().filter(|_| item.kind == SetItemKind::Song);
     // Only songs have a card; other items are not buttons, so they do not look tappable.
     let label = match song_id {

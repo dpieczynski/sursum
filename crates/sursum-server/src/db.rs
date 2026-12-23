@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use sursum_protocol::{ItemId, Overlay, SetId, SlideKey};
+use sursum_protocol::{ItemId, Overlay, SlideKey};
 
 mod churches;
 mod sets;
@@ -26,15 +26,16 @@ pub use songs::{Base, SongImport, SongSave, song_body, song_from_body};
 /// server's identity. A device backup leaves them out and restoring keeps the device's own.
 const CREDENTIAL_SETTINGS: &str = "'pin', 'server_id'";
 
-/// Schema versions start above this (`user_version` = this + the number of migrations
-/// applied). Databases of earlier builds have 1 to 5 and are refused, never converted: nobody
-/// used them in a church (ADR 0025). Old releases, in turn, refuse these as newer.
-const SCHEMA_BASE: usize = 100;
+/// Schema versions start above this (`user_version` = this + the number of migrations applied).
+/// Databases of earlier builds have lower ones and are refused, never converted: nobody used them
+/// in a church (ADR 0025).
+const SCHEMA_BASE: usize = 103;
 
 /// Schema migrations; `SCHEMA_BASE` + index + 1 is the resulting `user_version`. Never edit a
 /// released entry, only append.
 const MIGRATIONS: &[&str] = &[
-    // 101: runtime state, settings, sets, paired devices, and the versions of songs (ADR 0025).
+    // 104: runtime state, settings, paired devices, and the versions of songs, churches and sets
+    // (ADR 0025).
     "CREATE TABLE runtime_state (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         json TEXT NOT NULL,
@@ -45,20 +46,6 @@ const MIGRATIONS: &[&str] = &[
         key TEXT PRIMARY KEY,
         json TEXT NOT NULL
     );
-    CREATE TABLE sets (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        deleted_at TEXT
-    );
-    CREATE TABLE set_items (
-        set_id TEXT NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
-        position INTEGER NOT NULL,
-        item_id TEXT NOT NULL,
-        kind_json TEXT NOT NULL,
-        PRIMARY KEY (set_id, position)
-    );
     -- Paired remote devices (only a hash of each device's token is stored).
     CREATE TABLE devices (
         id TEXT PRIMARY KEY,
@@ -68,34 +55,10 @@ const MIGRATIONS: &[&str] = &[
         revoked_at TEXT
     );
     -- Every version of every document; `head` marks the versions nothing replaces. `body` is
-    -- NULL for a deletion; `ancestors` are version ids separated by spaces, sorted.
+    -- NULL for a deletion. Only heads have `ancestors` (version ids separated by spaces, sorted):
+    -- a replaced version's list is never read, and keeping it would make a document's rows grow
+    -- with the square of its saves. The list of sets is ordered by rowid.
     CREATE TABLE versions (
-        kind TEXT NOT NULL,
-        document_id TEXT NOT NULL,
-        version_id TEXT NOT NULL,
-        body BLOB,
-        ancestors TEXT NOT NULL,
-        head INTEGER NOT NULL,
-        saved_at TEXT NOT NULL DEFAULT (datetime('now')),
-        PRIMARY KEY (kind, document_id, version_id)
-    );
-    CREATE INDEX versions_heads ON versions (kind, document_id) WHERE head = 1;",
-    // 102: the version the last OpenSong import made of each song on this device (ADR 0025): a
-    // later import builds on it, so it never undoes a correction made in sursum. Never travels.
-    "CREATE TABLE imported_versions (
-        song_id TEXT PRIMARY KEY,
-        version_id TEXT NOT NULL,
-        body BLOB NOT NULL,
-        ancestors TEXT NOT NULL
-    );",
-    // 103: sets are versioned documents too (ADR 0025), kept in `versions`.
-    "DROP TABLE set_items;
-    DROP TABLE sets;",
-    // 104: only heads keep their ancestors (ADR 0025 amendment, 2026-12-02). A replaced
-    // version's list was never read again (every head that replaces it lists it and all of its
-    // own), and keeping it made a document's rows grow with the square of its saves. The rowid
-    // is kept: the list of sets is ordered by when the device first had each set.
-    "CREATE TABLE versions_compact (
         kind TEXT NOT NULL,
         document_id TEXT NOT NULL,
         version_id TEXT NOT NULL,
@@ -106,13 +69,15 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (kind, document_id, version_id),
         CHECK ((head = 1) = (ancestors IS NOT NULL))
     );
-    INSERT INTO versions_compact (rowid, kind, document_id, version_id, body, ancestors, head, saved_at)
-        SELECT rowid, kind, document_id, version_id, body,
-            CASE WHEN head = 1 THEN ancestors END, head, saved_at
-        FROM versions;
-    DROP TABLE versions;
-    ALTER TABLE versions_compact RENAME TO versions;
-    CREATE INDEX versions_heads ON versions (kind, document_id) WHERE head = 1;",
+    CREATE INDEX versions_heads ON versions (kind, document_id) WHERE head = 1;
+    -- The version the last OpenSong import made of each song on this device: a later import
+    -- builds on it, so it never undoes a correction made in sursum. Never travels.
+    CREATE TABLE imported_versions (
+        song_id TEXT PRIMARY KEY,
+        version_id TEXT NOT NULL,
+        body BLOB NOT NULL,
+        ancestors TEXT NOT NULL
+    );",
 ];
 
 /// The database file inside the data directory.
@@ -128,13 +93,10 @@ const APPLICATION_ID: i64 = 0x5355_5253;
 /// The program position saved after every change, restored at startup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedProgram {
-    /// The set holding the live item; not necessarily the active set (ADR 0005).
-    pub set_id: Option<SetId>,
     pub item_id: Option<ItemId>,
     pub slide_key: Option<SlideKey>,
     pub overlay: Overlay,
     /// True during the gap after the item's last slide.
-    #[serde(default)]
     pub gap: bool,
 }
 
@@ -512,8 +474,9 @@ pub(crate) enum Unreadable {
     Older,
 }
 
-/// A database written by an earlier build of the program (schema 1 to 5). It is not converted
-/// (nobody used those builds in a church, ADR 0025) and not mistaken for a damaged file.
+/// A database written by an earlier build of the program (schema up to [`SCHEMA_BASE`]). It is
+/// not converted (nobody used those builds in a church, ADR 0025) and not mistaken for a damaged
+/// file.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "the database was written by an earlier version of sursum (schema {0}) and is not converted; \
@@ -649,28 +612,43 @@ pub fn remove_backup_leftovers(data_dir: &Path) {
     }
 }
 
-/// Moves the damaged database (with its WAL files) aside and puts a copy of `backup` in place,
-/// atomically: a power cut leaves either the old file or the whole copy.
+/// Moves the damaged database to `corrupt/` and puts a copy of `backup` in place.
 fn restore_backup(data_dir: &Path, backup: &Path) -> anyhow::Result<()> {
-    let quarantine = data_dir.join("corrupt");
-    std::fs::create_dir_all(&quarantine)?;
+    replace_database(data_dir, "corrupt", backup)?;
+    tracing::warn!(backup = %backup.display(), "restored the database from a backup");
+    Ok(())
+}
+
+/// Moves the database into the folder `aside` of the data directory, never deleting it, and puts
+/// `copy` in its place. The copy is whole on the disk before the database moves: a start that finds
+/// no database would begin with an empty one.
+pub(crate) fn replace_database(data_dir: &Path, aside: &str, copy: &Path) -> anyhow::Result<()> {
+    let staged = data_dir.join(format!(".{DATABASE_FILE}.restoring"));
+    std::fs::copy(copy, &staged)?;
+    crate::durable::sync_file(&staged)?;
+    let aside = data_dir.join(aside);
+    std::fs::create_dir_all(&aside)?;
+    // The date only helps a person; the random part keeps a clock that went back from reusing an
+    // earlier name and replacing what was set aside then (ADR 0030).
     let stamp = format!(
         "{}-{}",
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         &uuid::Uuid::new_v4().simple().to_string()[..8]
     );
-    for suffix in ["", "-wal", "-shm"] {
+    // The database last, right before the copy takes its place.
+    for suffix in ["-shm", "-wal", ""] {
         let file = data_dir.join(format!("{DATABASE_FILE}{suffix}"));
-        if file.exists() {
-            std::fs::rename(&file, quarantine.join(format!("{stamp}-{DATABASE_FILE}{suffix}")))?;
+        let Ok(metadata) = std::fs::metadata(&file) else { continue };
+        // The copy must not meet the old WAL files. The shared-memory index and an empty WAL hold
+        // nothing, so only the database and a WAL with pending changes are kept.
+        if suffix == "-shm" || (suffix == "-wal" && metadata.len() == 0) {
+            std::fs::remove_file(&file)?;
+        } else {
+            std::fs::rename(&file, aside.join(format!("{stamp}-{DATABASE_FILE}{suffix}")))?;
         }
     }
-    let staged = data_dir.join(format!(".{DATABASE_FILE}.restoring"));
-    std::fs::copy(backup, &staged)?;
-    crate::durable::sync_file(&staged)?;
     std::fs::rename(&staged, data_dir.join(DATABASE_FILE))?;
     crate::durable::sync_dir(data_dir)?;
-    tracing::warn!(backup = %backup.display(), "restored the database from a backup");
     Ok(())
 }
 
@@ -678,7 +656,7 @@ fn restore_backup(data_dir: &Path, backup: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use sursum_core::model::{ItemKind, ServiceSet, SetItem, Song, Verse};
-    use sursum_protocol::SongId;
+    use sursum_protocol::{SetId, SongId};
 
     fn song(text: &str) -> Song {
         Song {
@@ -937,56 +915,17 @@ mod tests {
         assert_eq!(song_from_body(&SongId::from("s1"), &body).unwrap(), song("a"));
     }
 
-    /// Schema 104 drops the ancestors of replaced versions, also non-empty lists; replaced
-    /// versions keep their bodies, heads keep their ancestors, every row keeps its rowid (which
-    /// orders the list of sets), and the table refuses either half of the rule afterwards.
     #[test]
-    fn upgrading_to_schema_104_keeps_ancestors_on_heads_only() {
-        use sursum_core::versions::{Body, Heads, Version};
+    fn a_copy_that_fails_leaves_the_database_in_place() {
         let dir = tempfile::tempdir().unwrap();
-        let first = Version::first(b"a".to_vec());
-        let second = Version::new(Body::Live(b"b".to_vec()), [first.id().clone()].into());
-        let third_ancestors = [first.id().clone(), second.id().clone()].into();
-        let third = Version::new(Body::Live(b"c".to_vec()), third_ancestors);
-        let list = |version: &Version| -> String {
-            version.ancestors().iter().map(|id| id.as_str()).collect::<Vec<_>>().join(" ")
-        };
-        {
-            let connection = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
-            for script in &MIGRATIONS[..3] {
-                connection.execute_batch(script).unwrap();
-            }
-            connection.pragma_update(None, "user_version", i64::try_from(SCHEMA_BASE + 3).unwrap()).unwrap();
-            connection.pragma_update(None, "application_id", APPLICATION_ID).unwrap();
-            let mut insert = connection
-                .prepare(
-                    "INSERT INTO versions (rowid, kind, document_id, version_id, body, ancestors, head)
-                     VALUES (?1, 'set', 'z', ?2, ?3, ?4, ?5)",
-                )
-                .unwrap();
-            for (rowid, version, head) in [(7, &first, 0), (9, &second, 0), (12, &third, 1)] {
-                let body = version.live_body().unwrap();
-                insert.execute(params![rowid, version.id().as_str(), body, list(version), head]).unwrap();
-            }
-        }
-        let database = Database::open(dir.path()).unwrap();
-        type Stored = (i64, Option<Vec<u8>>, Option<String>, i64);
-        let rows: Vec<Stored> = database
-            .connection
-            .prepare("SELECT rowid, body, ancestors, head FROM versions ORDER BY rowid")
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        let expected: [Stored; 3] = [
-            (7, Some(b"a".to_vec()), None, 0),
-            (9, Some(b"b".to_vec()), None, 0),
-            (12, Some(b"c".to_vec()), Some(list(&third)), 1),
-        ];
-        assert_eq!(rows, expected);
-        assert_eq!(database.heads(versions::Kind::Set, "z").unwrap(), Heads::of([third]));
+        std::fs::write(dir.path().join(DATABASE_FILE), "database").unwrap();
+        assert!(replace_database(dir.path(), "corrupt", &dir.path().join("no-such-copy")).is_err());
+        assert_eq!(std::fs::read(dir.path().join(DATABASE_FILE)).unwrap(), b"database");
+    }
 
+    #[test]
+    fn only_heads_have_ancestors() {
+        let database = Database::in_memory().unwrap();
         let insert = |version_id: &str, ancestors: Option<&str>, head: i64| {
             database.connection.execute(
                 "INSERT INTO versions (kind, document_id, version_id, body, ancestors, head)
@@ -1005,7 +944,7 @@ mod tests {
         {
             let connection = Connection::open(dir.path().join(DATABASE_FILE)).unwrap();
             connection.execute_batch("CREATE TABLE songs (id TEXT PRIMARY KEY);").unwrap();
-            connection.pragma_update(None, "user_version", 5).unwrap();
+            connection.pragma_update(None, "user_version", 103).unwrap();
             connection.pragma_update(None, "application_id", APPLICATION_ID).unwrap();
         }
         let error = Database::open(dir.path()).err().expect("refused");
@@ -1016,7 +955,6 @@ mod tests {
 
     fn saved(overlay: Overlay) -> SavedProgram {
         SavedProgram {
-            set_id: Some(SetId::from("set")),
             item_id: Some(ItemId::from("item")),
             slide_key: Some(SlideKey::from("c#0@0")),
             overlay,

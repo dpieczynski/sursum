@@ -22,6 +22,7 @@
 use std::net::SocketAddr;
 
 use sha2::{Digest, Sha256};
+use sursum_core::hex;
 use sursum_protocol::ServerId;
 
 use crate::db::Database;
@@ -98,10 +99,6 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
 
 fn is_lower_hex(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

@@ -7,9 +7,8 @@
 
 use leptos::prelude::*;
 use sursum_protocol::{InstallOutcome, UpdateStatus};
-use wasm_bindgen::JsCast;
 
-use crate::api::{get_json, post_file};
+use crate::api::{get_json, picked_file, post_file};
 use crate::maintenance::Maintenance;
 use crate::messages::{Msg, install_refusal, installed_version, pl, update_lines};
 use crate::ui::Sheet;
@@ -71,13 +70,7 @@ fn InstallButton() -> impl IntoView {
     // `web_sys::File` is not `Send`, so it lives in a local store.
     let chosen = StoredValue::new_local(None::<web_sys::File>);
     let on_change = move |event: leptos::ev::Event| {
-        let Some(input) =
-            event.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
-        else {
-            return;
-        };
-        let Some(file) = input.files().and_then(|files| files.get(0)) else { return };
-        input.set_value("");
+        let Some(file) = picked_file(&event) else { return };
         step.set(Step::Confirm(file.name()));
         chosen.set_value(Some(file));
     };

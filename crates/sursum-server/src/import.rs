@@ -229,8 +229,7 @@ fn resolve_set(
 ) -> (ServiceSet, Vec<ImportProblemCode>) {
     let church_part = church.map(ChurchId::as_str).unwrap_or_default();
     let digest = Sha256::digest(format!("{church_part}/{}", imported.file_name).as_bytes());
-    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    let set_id = SetId(format!("opensong-set-{hex}"));
+    let set_id = SetId(format!("opensong-set-{}", sursum_core::hex(&digest[..8])));
     let mut problems: Vec<ImportProblemCode> = imported
         .skipped
         .iter()
@@ -412,10 +411,7 @@ mod tests {
         let (mut tulce, mut gowarzewo) = (Database::in_memory().unwrap(), Database::in_memory().unwrap());
         store(&mut tulce, &folder_with("z OpenSong"), None).unwrap();
         correct(&mut tulce, "poprawione w Tulcach");
-        let file = crate::library::read_bundle(std::io::Cursor::new(
-            crate::library::export(&tulce, std::path::Path::new("")).unwrap(),
-        ))
-        .unwrap();
+        let file = crate::library::file_of(&tulce);
         crate::library::merge(&mut gowarzewo, &file, false, &|_| true).unwrap();
 
         // Gowarzewo imports its own copy of the same old folder: nothing changes.
@@ -428,10 +424,7 @@ mod tests {
         store(&mut other, &folder_with("z OpenSong"), None).unwrap();
         let mut fresh = Database::in_memory().unwrap();
         store(&mut fresh, &folder_with("z OpenSong"), None).unwrap();
-        let file = crate::library::read_bundle(std::io::Cursor::new(
-            crate::library::export(&other, std::path::Path::new("")).unwrap(),
-        ))
-        .unwrap();
+        let file = crate::library::file_of(&other);
         let report = crate::library::merge(&mut fresh, &file, false, &|_| true).unwrap();
         assert_eq!(report.unchanged, 1, "{report:?}");
     }

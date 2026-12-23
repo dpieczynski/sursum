@@ -3,9 +3,8 @@
 
 use leptos::prelude::*;
 use sursum_protocol::ImportReport;
-use wasm_bindgen::JsCast;
 
-use crate::api::post_file;
+use crate::api::{picked_file, post_file};
 use crate::messages::{Msg, import_lines, pl};
 use crate::ui::Sheet;
 
@@ -23,13 +22,7 @@ enum Step {
 pub fn ImportButton() -> impl IntoView {
     let step = RwSignal::new(Step::Idle);
     let on_change = move |event: leptos::ev::Event| {
-        let Some(input) =
-            event.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
-        else {
-            return;
-        };
-        let Some(file) = input.files().and_then(|files| files.get(0)) else { return };
-        input.set_value("");
+        let Some(file) = picked_file(&event) else { return };
         step.set(Step::Importing);
         leptos::task::spawn_local(async move {
             let report = post_file::<ImportReport>("/api/import/opensong", &file).await;

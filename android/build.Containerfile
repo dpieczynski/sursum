@@ -17,7 +17,7 @@ ARG CMDLINE_TOOLS_SHA256=4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e
 # https://gradle.org/release-checksums/ (AGP 9.5 needs Gradle 9.6.0 or later)
 ARG GRADLE_VERSION=9.9.2
 ARG GRADLE_SHA256=971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b
-# Must match compileSdk and buildToolsVersion in app/build.gradle.kts.
+# Must match compileSdk and buildToolsVersion in build.gradle.kts.
 ARG PLATFORM=android-37.0
 ARG BUILD_TOOLS=36.0.0
 
