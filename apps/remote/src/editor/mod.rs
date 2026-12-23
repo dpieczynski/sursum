@@ -13,6 +13,7 @@ use sursum_protocol::{Command, RemoteState, SaveOutcome, SongDraft, SongId};
 use crate::Commands;
 use crate::api::{get_json, post_json};
 use crate::messages::{Msg, pl};
+use crate::shell::CurrentView;
 use crate::ui::Sheet;
 
 /// Which song the editor works on.
@@ -57,7 +58,34 @@ pub fn Editor(
             }
         });
     }
-    let dirty = move || draft.with(|draft| saved.with(|saved| edited_fields(draft) != edited_fields(saved)));
+    let dirty = move || {
+        draft.with_untracked(|draft| {
+            saved.with_untracked(|saved| edited_fields(draft) != edited_fields(saved))
+        })
+    };
+    let discarding = RwSignal::new(false);
+    let close = move || {
+        if dirty() {
+            discarding.set(true);
+        } else {
+            editing.set(None);
+        }
+    };
+    // A tab tap (the same tab too) or the browser's back closes the editor like "Zamknij".
+    let current = expect_context::<CurrentView>();
+    Effect::new(move |opened: Option<()>| {
+        current.view.track();
+        if opened.is_some() {
+            close();
+        }
+    });
+    // Leaving the page (back past the first view, a reload): the browser asks.
+    let leaving = window_event_listener(ev::beforeunload, move |event| {
+        if dirty() {
+            event.set_return_value("unsaved");
+        }
+    });
+    on_cleanup(move || leaving.remove());
     // One save at a time: a double click or Ctrl+S pressed twice would otherwise create a new
     // song twice, or report a conflict right after a successful save.
     let saving = StoredValue::new(false);
@@ -76,28 +104,21 @@ pub fn Editor(
             if let Some(SaveOutcome::Saved { song_id, version }) = outcome {
                 // The editor was closed (discarded) while saving: the song is saved, but there
                 // is nothing left to update, and showing what was discarded would surprise.
-                let Some(updated) = draft.try_update(|draft| {
+                let updated = draft.try_update(|draft| {
                     draft.song_id = Some(song_id.clone());
                     draft.base_version = Some(version);
-                    draft.clone()
-                }) else {
+                });
+                if updated.is_none() {
                     return;
-                };
-                saved.set(updated);
+                }
+                // Not the draft: what was typed since then is still unsaved.
+                saved.set(sent);
                 if show_after {
                     commands.send(Command::ShowNow { song_id });
-                    editing.set(None);
+                    close();
                 }
             }
         });
-    };
-    let discarding = RwSignal::new(false);
-    let close = move || {
-        if dirty() {
-            discarding.set(true);
-        } else {
-            editing.set(None);
-        }
     };
     let on_keydown = move |event: ev::KeyboardEvent| {
         let shortcut = event.ctrl_key() || event.meta_key();

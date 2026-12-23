@@ -159,12 +159,17 @@ fn App(info: sursum_protocol::SessionInfo) -> impl IntoView {
     let screen_open = RwSignal::new(false);
     let screen_sheet =
         move || screen_open.get().then(|| view! { <live::ScreenSheet state commands open=screen_open /> });
-    let content = move || match (editing.get(), current.view.get()) {
-        (Some(target), _) => view! { <editor::Editor target editing state commands /> }.into_any(),
-        (None, View::Live) => view! { <live::LiveSet state commands /> }.into_any(),
-        (None, View::Set) => view! { <sets::SetsView state commands /> }.into_any(),
-        (None, View::Settings) => view! { <settings::SettingsView state commands /> }.into_any(),
-        (None, View::Songs) => view! { <songs::SongsView state /> }.into_any(),
+    let content = move || {
+        // Reads the view only without an editor: a view change must not rebuild it and lose the text.
+        if let Some(target) = editing.get() {
+            return view! { <editor::Editor target editing state commands /> }.into_any();
+        }
+        match current.view.get() {
+            View::Live => view! { <live::LiveSet state commands /> }.into_any(),
+            View::Set => view! { <sets::SetsView state commands /> }.into_any(),
+            View::Settings => view! { <settings::SettingsView state commands /> }.into_any(),
+            View::Songs => view! { <songs::SongsView state /> }.into_any(),
+        }
     };
     let view_attr = move || current.view.get().attribute();
     let installation_attr = match info.installation {
