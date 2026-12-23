@@ -245,7 +245,8 @@ restart after a server restart, so clients apply every snapshot instead of compa
   items `add` from the others, each after the item it follows there (or at the end); `NotFound`
   if that version is gone. Like any set edit it never changes the program (ADR 0005).
 - **Display power** commands are executed asynchronously; failures return
-  `Rejected(DisplayUnreachable | DisplayBusy | DisplayAuthFailed)` and never block navigation.
+  `Rejected(DisplayUnreachable | DisplayBusy | DisplayAuthFailed)` and never block navigation. A
+  second one sent before the first is answered gets `DisplayBusy`.
 
 ## Reconnect
 
