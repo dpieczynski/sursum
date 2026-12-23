@@ -40,7 +40,6 @@ pub struct Prefs {
 impl Prefs {
     /// Reads the stored settings (defaults if none or no storage).
     pub fn load() -> Prefs {
-        let stored = |key: &str| storage().and_then(|storage| storage.get_item(key).ok().flatten());
         let hand = stored(HAND_KEY).map_or(Hand::Right, |value| Hand::from_attribute(&value));
         let vibration = stored(VIBRATION_KEY).is_none_or(|value| value != "off");
         Prefs { hand: RwSignal::new(hand), vibration: RwSignal::new(vibration) }
@@ -83,7 +82,13 @@ fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
-fn store(key: &str, value: &str) {
+/// A value kept in this browser; `None` too if storage is unavailable.
+pub fn stored(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok().flatten()
+}
+
+/// Keeps a value in this browser (silently does nothing if storage is unavailable).
+pub fn store(key: &str, value: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(key, value);
     }

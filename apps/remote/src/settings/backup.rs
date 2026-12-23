@@ -6,10 +6,9 @@
 
 use leptos::prelude::*;
 use sursum_protocol::RestoreOutcome;
-use wasm_bindgen::JsCast;
 
 use super::Section;
-use crate::api::post_file;
+use crate::api::{picked_file, post_file};
 use crate::messages::{Msg, backup_summary_lines, pl, restore_refusal};
 use crate::ui::Sheet;
 
@@ -67,13 +66,7 @@ fn RestoreButton() -> impl IntoView {
     // `web_sys::File` is not `Send`, so it lives in a local store.
     let chosen = StoredValue::new_local(None::<web_sys::File>);
     let on_change = move |event: leptos::ev::Event| {
-        let Some(input) =
-            event.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
-        else {
-            return;
-        };
-        let Some(file) = input.files().and_then(|files| files.get(0)) else { return };
-        input.set_value("");
+        let Some(file) = picked_file(&event) else { return };
         step.set(Step::Confirm(file.name()));
         chosen.set_value(Some(file));
     };

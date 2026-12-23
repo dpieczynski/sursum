@@ -420,8 +420,8 @@ async fn new_song_typed_in_the_editor_goes_on_screen() -> anyhow::Result<()> {
         .await
     })
     .await?;
-    let found = reqwest_like_get(&server.url("/api/songs?q=wpisana%20z%20klawiatury")).await?;
-    anyhow::ensure!(found.contains("Pieśń wpisana z klawiatury"), "the new song is not searchable: {found}");
+    let found = server.song_titles("wpisana z klawiatury").await?;
+    anyhow::ensure!(found == ["Pieśń wpisana z klawiatury"], "the new song is not searchable: {found:?}");
     Ok(())
 }
 
@@ -468,20 +468,6 @@ async fn the_editor_preview_follows_a_recalibration() -> anyhow::Result<()> {
         Ok(())
     })
     .await
-}
-
-/// A tiny HTTP GET for checks outside the browser.
-async fn reqwest_like_get(url: &str) -> anyhow::Result<String> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let rest = url.strip_prefix("http://").unwrap_or(url);
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let mut stream = tokio::net::TcpStream::connect(host).await?;
-    stream
-        .write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes())
-        .await?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await?;
-    Ok(response)
 }
 
 #[tokio::test]

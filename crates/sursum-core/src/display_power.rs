@@ -77,8 +77,7 @@ pub fn parse_greeting(line: &str) -> Result<Greeting, PjLinkError> {
 
 /// The 32 lowercase hex characters to put in front of the first command after a challenge.
 pub fn auth_prefix(seed: &str, password: &str) -> String {
-    let digest = Md5::digest(format!("{seed}{password}").as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hex(&Md5::digest(format!("{seed}{password}").as_bytes()))
 }
 
 /// The command line for a power action.

@@ -8,7 +8,7 @@ use sursum_protocol::{Command, ItemId, NextStep, RemoteState, SetItemKind, SetIt
 
 use crate::Commands;
 use crate::live::info::{Shows, screen_shows};
-use crate::messages::{Msg, pl, song_number};
+use crate::messages::{Msg, item_labels, pl};
 use crate::shell::{CurrentView, View};
 
 #[component]
@@ -76,17 +76,7 @@ fn row(
     let is_live = Signal::derive(move || live_item.with(|live| live.as_ref() == Some(&live_id)));
     let is_next = Signal::derive(move || next_item.with(|next| next.as_ref() == Some(&next_id)));
     let missing = item.kind == SetItemKind::MissingSong;
-    let title = match item.kind {
-        SetItemKind::MissingSong => pl(Msg::DeletedSong).to_owned(),
-        _ if item.title.is_empty() => pl(Msg::Untitled).to_owned(),
-        _ => item.title.clone(),
-    };
-    let kind = match item.kind {
-        SetItemKind::Song | SetItemKind::MissingSong => song_number(item.song_number.as_deref()),
-        SetItemKind::Text => pl(Msg::KindText).to_owned(),
-        SetItemKind::Image => pl(Msg::KindImage).to_owned(),
-        SetItemKind::Pause => pl(Msg::KindPause).to_owned(),
-    };
+    let (title, kind) = item_labels(&item);
     let connection = expect_context::<crate::Connection>();
     let show = move |_| commands.send(Command::GoToItemNumber { number });
     // The live item is "on screen" only while the congregation sees it; under black, the logo

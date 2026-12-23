@@ -98,8 +98,7 @@ fn first(elements: &[Text]) -> Option<&str> {
 /// again updates songs instead of duplicating them.
 pub fn song_id_for_path(relative_path: &str) -> SongId {
     let digest = Sha256::digest(relative_path.as_bytes());
-    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    SongId(format!("opensong-{hex}"))
+    SongId(format!("opensong-{}", sursum_core::hex(&digest[..8])))
 }
 
 /// Parses one song file. `relative_path` is the path inside `Songs/` (e.g. `Kolędy/Bóg się

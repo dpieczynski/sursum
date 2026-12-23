@@ -229,8 +229,7 @@ fn resolve_set(
 ) -> (ServiceSet, Vec<ImportProblemCode>) {
     let church_part = church.map(ChurchId::as_str).unwrap_or_default();
     let digest = Sha256::digest(format!("{church_part}/{}", imported.file_name).as_bytes());
-    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    let set_id = SetId(format!("opensong-set-{hex}"));
+    let set_id = SetId(format!("opensong-set-{}", sursum_core::hex(&digest[..8])));
     let mut problems: Vec<ImportProblemCode> = imported
         .skipped
         .iter()

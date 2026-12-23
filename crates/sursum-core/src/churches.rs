@@ -16,8 +16,7 @@ pub fn church_id(name: &str) -> Option<String> {
         return None;
     }
     let digest = Sha256::digest(folded.as_bytes());
-    let hex: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    Some(format!("church-{hex}"))
+    Some(format!("church-{}", crate::hex(&digest[..8])))
 }
 
 #[cfg(test)]

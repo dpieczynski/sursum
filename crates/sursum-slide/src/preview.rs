@@ -5,6 +5,7 @@
 use leptos::prelude::*;
 use sursum_protocol::{LiveSlide, ScreenLayout, SlideBody};
 
+use crate::calibration::rect_style;
 use crate::slide_view::SlideView;
 use crate::stage::Stage;
 
@@ -34,14 +35,7 @@ pub fn SlidePreview(
                 {masks
                     .into_iter()
                     .map(|rect| {
-                        let style = format!(
-                            "left:{}px;top:{}px;width:{}px;height:{}px;",
-                            rect.x,
-                            rect.y,
-                            rect.width,
-                            rect.height,
-                        );
-                        view! { <div class="sursum-mask sursum-mask-preview" style=style></div> }
+                        view! { <div class="sursum-mask sursum-mask-preview" style=rect_style(rect)></div> }
                     })
                     .collect_view()}
             })

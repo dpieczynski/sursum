@@ -7,9 +7,8 @@
 
 use leptos::prelude::*;
 use sursum_protocol::MergeReport;
-use wasm_bindgen::JsCast;
 
-use crate::api::post_file;
+use crate::api::{picked_file, post_file};
 use crate::messages::{Msg, merge_lines, pl};
 use crate::ui::Sheet;
 
@@ -42,13 +41,7 @@ pub fn MergeButton() -> impl IntoView {
     // `web_sys::File` is not `Send`, so it lives in a local store.
     let chosen = StoredValue::new_local(None::<web_sys::File>);
     let on_change = move |event: leptos::ev::Event| {
-        let Some(input) =
-            event.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
-        else {
-            return;
-        };
-        let Some(file) = input.files().and_then(|files| files.get(0)) else { return };
-        input.set_value("");
+        let Some(file) = picked_file(&event) else { return };
         chosen.set_value(Some(file.clone()));
         step.set(Step::Checking);
         leptos::task::spawn_local(async move {

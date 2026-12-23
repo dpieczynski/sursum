@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sursum_protocol::Command;
 
 use crate::messages::{Msg, pl};
+use crate::prefs::{store, stored};
 
 /// Where the mapping is kept in the browser.
 const STORAGE_KEY: &str = "sursum.keymap";
@@ -106,22 +107,15 @@ impl KeyMap {
 
     /// The mapping saved in this browser, or the default.
     pub fn load() -> KeyMap {
-        storage()
-            .and_then(|storage| storage.get_item(STORAGE_KEY).ok().flatten())
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+        stored(STORAGE_KEY).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
     }
 
     /// Saves the mapping in this browser (silently does nothing if storage is unavailable).
     pub fn save(&self) {
-        if let (Some(storage), Ok(json)) = (storage(), serde_json::to_string(self)) {
-            let _ = storage.set_item(STORAGE_KEY, &json);
+        if let Ok(json) = serde_json::to_string(self) {
+            store(STORAGE_KEY, &json);
         }
     }
-}
-
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
 }
 
 /// A readable name for a key in the settings ("Spacja" instead of " ").

@@ -7,6 +7,7 @@
 
 use anyhow::Context as _;
 use ed25519_dalek::{SigningKey, VerifyingKey};
+use sursum_core::hex;
 
 /// The public key updates must be signed with, compiled in from `SURSUM_BUNDLE_KEY` (hex) at
 /// build time. Builds without it (development, the desktop program) accept no updates at all.
@@ -35,10 +36,6 @@ pub(crate) fn valid_version(version: &str) -> bool {
     (1..=64).contains(&version.len())
         && !version.starts_with('.')
         && version.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-'))
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub(crate) fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {

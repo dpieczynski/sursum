@@ -121,20 +121,15 @@ pub fn read_library(songs_dir: &Path, songbook: &str) -> std::io::Result<Library
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
-        let hidden =
-            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with('.'));
-        if hidden {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with('.') {
             continue;
         }
         if path.is_dir() {
             collect_files(&path, files)?;
             continue;
         }
-        let skipped = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| SKIPPED_EXTENSIONS.contains(&extension.to_lowercase().as_str()));
-        if !skipped {
+        if !is_skipped(&name) {
             files.push(path);
         }
     }

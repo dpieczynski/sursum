@@ -611,11 +611,20 @@ pub fn remove_backup_leftovers(data_dir: &Path) {
     }
 }
 
-/// Moves the damaged database (with its WAL files) aside and puts a copy of `backup` in place,
-/// atomically: a power cut leaves either the old file or the whole copy.
+/// Moves the damaged database to `corrupt/` and puts a copy of `backup` in place.
 fn restore_backup(data_dir: &Path, backup: &Path) -> anyhow::Result<()> {
-    let quarantine = data_dir.join("corrupt");
-    std::fs::create_dir_all(&quarantine)?;
+    replace_database(data_dir, "corrupt", backup)?;
+    tracing::warn!(backup = %backup.display(), "restored the database from a backup");
+    Ok(())
+}
+
+/// Moves the database into the folder `aside` of the data directory, never deleting it, and puts
+/// `copy` in its place, atomically: a power cut leaves either the old file or the whole copy.
+pub(crate) fn replace_database(data_dir: &Path, aside: &str, copy: &Path) -> anyhow::Result<()> {
+    let aside = data_dir.join(aside);
+    std::fs::create_dir_all(&aside)?;
+    // The date only helps a person; the random part keeps a clock that went back from reusing an
+    // earlier name and replacing what was set aside then (ADR 0030).
     let stamp = format!(
         "{}-{}",
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
@@ -623,16 +632,20 @@ fn restore_backup(data_dir: &Path, backup: &Path) -> anyhow::Result<()> {
     );
     for suffix in ["", "-wal", "-shm"] {
         let file = data_dir.join(format!("{DATABASE_FILE}{suffix}"));
-        if file.exists() {
-            std::fs::rename(&file, quarantine.join(format!("{stamp}-{DATABASE_FILE}{suffix}")))?;
+        let Ok(metadata) = std::fs::metadata(&file) else { continue };
+        // The copy must not meet the old WAL files. The shared-memory index and an empty WAL hold
+        // nothing, so only the database and a WAL with pending changes are kept.
+        if suffix == "-shm" || (suffix == "-wal" && metadata.len() == 0) {
+            std::fs::remove_file(&file)?;
+        } else {
+            std::fs::rename(&file, aside.join(format!("{stamp}-{DATABASE_FILE}{suffix}")))?;
         }
     }
     let staged = data_dir.join(format!(".{DATABASE_FILE}.restoring"));
-    std::fs::copy(backup, &staged)?;
+    std::fs::copy(copy, &staged)?;
     crate::durable::sync_file(&staged)?;
     std::fs::rename(&staged, data_dir.join(DATABASE_FILE))?;
     crate::durable::sync_dir(data_dir)?;
-    tracing::warn!(backup = %backup.display(), "restored the database from a backup");
     Ok(())
 }
 

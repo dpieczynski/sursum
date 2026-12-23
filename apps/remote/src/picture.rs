@@ -3,10 +3,9 @@
 
 use leptos::prelude::*;
 use sursum_protocol::{AssetId, Command};
-use wasm_bindgen::JsCast;
 
 use crate::Commands;
-use crate::api::post_file;
+use crate::api::{picked_file, post_file};
 use crate::messages::{Msg, pl};
 
 /// A file picker that uploads a PNG, JPEG or WebP picture, then calls `on_uploaded` with its id
@@ -19,13 +18,7 @@ fn UploadPicture(
 ) -> impl IntoView {
     let failed = RwSignal::new(false);
     let on_change = move |event: leptos::ev::Event| {
-        let Some(input) =
-            event.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
-        else {
-            return;
-        };
-        let Some(file) = input.files().and_then(|files| files.get(0)) else { return };
-        input.set_value("");
+        let Some(file) = picked_file(&event) else { return };
         let title = title_from_file_name(&file.name());
         leptos::task::spawn_local(async move {
             match post_file::<AssetId>("/api/assets", &file).await {

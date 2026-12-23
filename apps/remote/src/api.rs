@@ -37,6 +37,15 @@ pub async fn post_file<T: DeserializeOwned>(url: &str, file: &web_sys::File) -> 
     decode(JsFuture::from(promise).await.ok()?).await
 }
 
+/// The file chosen in the `<input type=file>` behind a change event. The input is cleared, so
+/// choosing the same file again is a change too.
+pub fn picked_file(event: &web_sys::Event) -> Option<web_sys::File> {
+    let input: web_sys::HtmlInputElement = event.target()?.dyn_into().ok()?;
+    let file = input.files()?.get(0)?;
+    input.set_value("");
+    Some(file)
+}
+
 /// A request without a body (e.g. revoking a device); the HTTP status, `None` on network errors.
 pub async fn request_status(method: &str, url: &str) -> Option<u16> {
     let init = web_sys::RequestInit::new();

@@ -7,6 +7,7 @@ use sursum_protocol::{PairOutcome, PairRequest};
 
 use crate::api::post_json;
 use crate::messages::{Msg, locked_for, pl};
+use crate::reload;
 
 /// The PIN form shown instead of the remote until the browser is paired.
 #[component]
@@ -73,8 +74,7 @@ pub fn Setup() -> impl IntoView {
         };
         leptos::task::spawn_local(async move {
             match post_json::<_, PairOutcome>("/api/setup", &request).await {
-                Some(PairOutcome::Paired) => reload(),
-                Some(PairOutcome::AlreadySet) => reload(),
+                Some(PairOutcome::Paired | PairOutcome::AlreadySet) => reload(),
                 Some(PairOutcome::InvalidPin) => status.set(Some(pl(Msg::InvalidPin))),
                 Some(PairOutcome::ChurchMissing) => status.set(Some(pl(Msg::ChurchMissing))),
                 Some(_) | None => status.set(Some(pl(Msg::Disconnected))),
@@ -137,12 +137,6 @@ fn device_name(user_agent: &str) -> String {
         computer("Linux")
     } else {
         pl(Msg::DefaultDeviceName).to_owned()
-    }
-}
-
-fn reload() {
-    if let Some(window) = web_sys::window() {
-        let _ = window.location().reload();
     }
 }
 

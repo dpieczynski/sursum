@@ -142,7 +142,7 @@ pub fn receive_as(
 /// The id the store gives these bytes, if they are a picture it accepts.
 pub fn id_of(bytes: &[u8]) -> Result<AssetId, AssetError> {
     let kind = checked_kind(bytes)?;
-    let hash: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash = sursum_core::hex(&Sha256::digest(bytes));
     Ok(AssetId(format!("{hash}.{}", kind.extension())))
 }
 

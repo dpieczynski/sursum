@@ -33,10 +33,11 @@ use anyhow::{Context as _, ensure};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use sursum_core::hex;
 use sursum_protocol::{LastSystemUpdate, SystemStatus};
 
 use crate::db::Database;
-use crate::signing::{from_hex, hex, valid_version};
+use crate::signing::{from_hex, valid_version};
 
 /// The running system's version, written into the image at build time.
 pub const SYSTEM_RELEASE: &str = "/etc/sursum/system-release";
@@ -390,31 +391,7 @@ fn restore_database_if_migrated(data_dir: &Path, trial: &Trial) -> anyhow::Resul
         .map(|backup| data_dir.join(backup))
         .filter(|backup| backup.is_file())
         .context("the new system changed the database and its pre-update copy is gone")?;
-    let aside = data_dir.join(ROLLED_BACK_DIR);
-    std::fs::create_dir_all(&aside)?;
-    // The date only helps a person; the random part keeps a clock that went back from reusing an
-    // earlier name and replacing what that rollback set aside (ADR 0030).
-    let stamp = format!(
-        "{}-{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-        &uuid::Uuid::new_v4().simple().to_string()[..8]
-    );
-    for suffix in ["", "-wal", "-shm"] {
-        let file = data_dir.join(format!("{}{suffix}", crate::db::DATABASE_FILE));
-        let Ok(metadata) = std::fs::metadata(&file) else { continue };
-        // The restored copy must not meet the old WAL files. The shared-memory index and an empty
-        // WAL hold nothing, so only the database and a WAL with pending changes are kept.
-        if suffix == "-shm" || (suffix == "-wal" && metadata.len() == 0) {
-            std::fs::remove_file(&file)?;
-        } else {
-            std::fs::rename(&file, aside.join(format!("{stamp}-{}{suffix}", crate::db::DATABASE_FILE)))?;
-        }
-    }
-    let staged = data_dir.join(format!(".{}.restoring", crate::db::DATABASE_FILE));
-    std::fs::copy(&backup, &staged)?;
-    crate::durable::sync_file(&staged)?;
-    std::fs::rename(&staged, data_dir.join(crate::db::DATABASE_FILE))?;
-    crate::durable::sync_dir(data_dir)?;
+    crate::db::replace_database(data_dir, ROLLED_BACK_DIR, &backup)?;
     Ok(true)
 }
 

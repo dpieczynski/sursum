@@ -161,7 +161,7 @@ pub fn Pad(
                 prop:disabled=move || !steps().0
                 on:click=move |_| send(Command::PrevItem)
             >
-                {pl(Msg::PrevSong)}
+                {pl(Msg::PrevItem)}
             </button>
             <button
                 class="btn btn--sm pad-next-item"
@@ -169,7 +169,7 @@ pub fn Pad(
                 prop:disabled=move || !steps().1
                 on:click=move |_| send(Command::NextItem)
             >
-                {pl(Msg::NextSong)}
+                {pl(Msg::NextItem)}
             </button>
             <button class="btn btn--sm pad-search" data-testid="search" on:click=move |_| on_search()>
                 {pl(Msg::Search)}
