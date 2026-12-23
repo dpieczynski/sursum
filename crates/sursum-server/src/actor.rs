@@ -1100,9 +1100,12 @@ impl AppState {
                 for set in sets {
                     self.sets.upsert(set);
                 }
-                // A start without a stored choice would pick the newest set instead.
-                let active = self.database.set_setting(ACTIVE_SET_KEY, &self.sets.active_id());
-                let _ = stored(active, "the active set");
+                // A start without a stored choice would pick the newest set instead. Only with new
+                // sets: the stored choice may be another church's.
+                if !library.sets.is_empty() {
+                    let active = self.database.set_setting(ACTIVE_SET_KEY, &self.sets.active_id());
+                    let _ = stored(active, "the active set");
+                }
                 report
             }
             Err(error) => {
@@ -1743,6 +1746,7 @@ mod tests {
         // Gowarzewo has no sets yet: nothing is active there, and nothing is stored about it.
         applied(&mut state, &Command::UseChurch { church_id: gowarzewo });
         assert_eq!(state.sets.active_id(), None);
+        state.import(&sursum_formats::opensong::LibraryImport::default());
         applied(&mut state, &Command::UseChurch { church_id: tulce });
         assert_eq!(state.sets.active_id(), Some(&chosen));
         drop(state);
