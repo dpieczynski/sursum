@@ -24,8 +24,8 @@ So formats and the database may still change without migrations (ADR 0025).
 
 Decided on 2026-12-23: uploaded pictures are fitted in a simple way (ADR 0034); the embedded web
 files are not precompressed; old migrations and compatibility code are gone; the server's largest
-files are split (PR #65, not merged yet). Song synchronization with its review, the Android launcher
-and system updates stay.
+files are split (PR #65). Song synchronization with its review, the Android launcher and system
+updates stay.
 
 ## Before the first service
 
