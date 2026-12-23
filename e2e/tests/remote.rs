@@ -737,6 +737,56 @@ async fn exclusion_zone_is_drawn_on_the_remote_and_masked_on_the_screen() -> any
 
 #[tokio::test]
 #[ignore = "needs a WebDriver server (just e2e)"]
+async fn a_half_typed_zone_name_survives_another_remote_changing_the_screen() -> anyhow::Result<()> {
+    let server = Server::start().await?;
+    let mut other = server.remote("second organist").await?;
+    other.command(sursum_e2e::profile_with_zone(48, sursum_protocol::Rect::new(1720, 0, 200, 1080))).await?;
+    with_engine(Browser::for_remote(), 1280, 900, async |remote| {
+        remote.goto(server.url("/remote/")).await?;
+        remote.query(By::Css("[data-testid=status-connected]")).first().await?;
+        open_tab(remote, "ustawienia").await?;
+        let start = click_until_shown(
+            remote,
+            By::Css("[data-testid=calibrate]"),
+            By::Css("[data-testid=calibrate-start]"),
+        )
+        .await?;
+        start.click().await?;
+        let name = remote.query(By::Css("input.zone-name")).first().await?;
+        name.send_keys(" filar").await?;
+        let typed_name = name.prop("value").await?;
+        // Another remote sends the screen to black; the top bar shows when the snapshot arrived.
+        let chip = remote.find(By::Css("[data-testid=screen-status]")).await?;
+        let before = chip.prop("textContent").await?;
+        other
+            .command(sursum_protocol::Command::SetOverlay { overlay: sursum_protocol::Overlay::Black })
+            .await?;
+        wait_until(Duration::from_secs(5), || async {
+            chip.prop("textContent").await.is_ok_and(|text| text != before)
+        })
+        .await
+        .context("no snapshot arrived")?;
+        let name = remote.find(By::Css("input.zone-name")).await?;
+        anyhow::ensure!(name.prop("value").await? == typed_name, "the half-typed name was lost");
+        // The zone is at the edge already: a number too large goes back to the real one.
+        let x = remote.find(By::Css(".calibration-row .number-field input")).await?;
+        x.send_keys("9\u{E007}").await?;
+        wait_until(Duration::from_secs(5), || async {
+            let x = remote.find(By::Css(".calibration-row .number-field input")).await;
+            match x {
+                Ok(x) => x.prop("value").await.is_ok_and(|value| value.as_deref() == Some("1720")),
+                Err(_) => false,
+            }
+        })
+        .await
+        .context("the field kept a number the zone does not have")?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "needs a WebDriver server (just e2e)"]
 async fn display_goes_on_with_a_tap_and_to_standby_only_with_a_long_hold() -> anyhow::Result<()> {
     let projector = sursum_e2e::fake_projector().await?;
     let config = format!("[display_power]\nbackend = \"pjlink\"\nhost = \"{projector}\"\n");

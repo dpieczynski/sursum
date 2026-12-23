@@ -8,6 +8,7 @@
 
 use leptos::prelude::*;
 use sursum_protocol::{ExclusionZone, Insets, MaskMode, Rect, SCENE_HEIGHT, SCENE_WIDTH};
+use web_sys::HtmlInputElement;
 
 use crate::calibration::{ProfileEditor, new_zone};
 use crate::messages::{Msg, pl};
@@ -61,12 +62,13 @@ fn zone_row(
         selected.set(0);
     };
     let masked = zone.mask == MaskMode::Black;
-    let toggle_mask = move |_| {
+    let toggle_mask = move |event: leptos::ev::Event| {
         editor.change(|profile| {
             if let Some(zone) = profile.exclusions.get_mut(index) {
                 zone.mask = if zone.mask == MaskMode::Black { MaskMode::None } else { MaskMode::Black };
             }
         });
+        event_target::<HtmlInputElement>(&event).set_checked(masked);
     };
     let rect = zone.rect;
     view! {
@@ -186,13 +188,18 @@ fn set_right(insets: &mut Insets, value: u32) {
 }
 
 /// A labelled number input in scene pixels up to `max`; `on_change` gets the raw text when it is
-/// committed.
+/// committed. The field then shows the server's value again: only a change rebuilds it, so a
+/// refused or unsent number would stay.
 fn number_field(
     label: &'static str,
     value: u32,
     max: u32,
     on_change: impl Fn(String) + 'static,
 ) -> impl IntoView {
+    let commit = move |event: leptos::ev::Event| {
+        on_change(event_target_value(&event));
+        event_target::<HtmlInputElement>(&event).set_value(&value.to_string());
+    };
     view! {
         <label class="number-field">
             <span>{label}</span>
@@ -202,7 +209,7 @@ fn number_field(
                 min="0"
                 max=max.to_string()
                 prop:value=value.to_string()
-                on:change=move |event| on_change(event_target_value(&event))
+                on:change=commit
             />
             <span class="unit">{pl(Msg::Px)}</span>
         </label>

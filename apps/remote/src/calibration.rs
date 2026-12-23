@@ -37,7 +37,9 @@ pub fn CalibrationPanel(
         }
     });
     on_cleanup(move || commands.send(Command::Calibrate { on: false }));
-    let profile = Signal::derive(move || {
+    // A memo: the form below is rebuilt only when the profile really changes, not on every
+    // snapshot (which would wipe a half-typed name).
+    let profile = Memo::new(move |_| {
         state.with(|state| state.as_ref().map(|state| state.screen_profile.clone()).unwrap_or_default())
     });
     let content = Signal::derive(move || {
@@ -72,7 +74,7 @@ pub fn CalibrationPanel(
 /// Changes the server's profile: copy, modify, send. The server validates and broadcasts it.
 #[derive(Clone, Copy)]
 pub struct ProfileEditor {
-    pub profile: Signal<ScreenProfile>,
+    pub profile: Memo<ScreenProfile>,
     commands: Commands,
 }
 
@@ -92,7 +94,7 @@ pub fn new_zone(existing: usize, rect: Rect) -> ExclusionZone {
 /// The test card with a transparent layer on top that turns a drag into a scene rectangle.
 #[component]
 fn DrawingFrame(
-    profile: Signal<ScreenProfile>,
+    profile: Memo<ScreenProfile>,
     content: Signal<Rect>,
     on_draw: impl Fn(Rect) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
