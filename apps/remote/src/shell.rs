@@ -90,9 +90,13 @@ impl CurrentView {
         CurrentView { view: RwSignal::new(View::from_location(installation)), installation }
     }
 
-    /// Follows the URL fragment (back and forward buttons).
+    /// Follows the URL fragment (back and forward buttons). The change `show` made itself is not
+    /// news: the open editor would ask about its unsaved text twice.
     pub fn follow_location(self) {
-        self.view.set(View::from_location(self.installation));
+        let view = View::from_location(self.installation);
+        if self.view.get_untracked() != view {
+            self.view.set(view);
+        }
     }
 
     /// Switches the view and records it in the URL fragment (a history entry, so the browser's
