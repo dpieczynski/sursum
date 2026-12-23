@@ -26,9 +26,8 @@ see [docs/releasing.md](../docs/releasing.md)), takes the administrator's SSH pu
 `SURSUM_SSH_PUBKEY` (a file, default `~/.ssh/id_ed25519.pub`, the key itself, or `none` for an
 image nobody can log in to, as releases are; it is written to `target/image/`, never into the
 repository) and runs rpi-image-gen in a privileged podman
-container. The version is `git describe` of the checkout. CI builds the same on a tag (roadmap
-S1). On an x86_64 machine the
-arm64 root filesystem is built through QEMU (`qemu-user-static` with binfmt_misc on the host),
+container. The version is `git describe` of the checkout. CI builds the same on a tag (ADR 0022).
+On an x86_64 machine the arm64 root filesystem is built through QEMU (`qemu-user-static` with binfmt_misc on the host),
 which works but is slow and not officially supported; native arm64 (a Pi 5 or an arm64 CI runner)
 is the supported way.
 

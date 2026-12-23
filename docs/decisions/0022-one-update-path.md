@@ -1,7 +1,6 @@
 # 0022 — One update path: the server ships inside the system image
 
-Status: Accepted (2026-11-19); built 2026-11-20 (see the amendment), CI image build in the
-roadmap section S1. Supersedes the
+Status: Accepted (2026-11-19); built 2026-11-20 (see the amendment). Supersedes the
 application-bundle half of ADR 0013 (level 1 and its three amendments on bundles and the trial)
 and the sentence "a system update does not change the application" in ADR 0019.
 
